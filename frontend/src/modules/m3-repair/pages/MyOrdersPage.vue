@@ -12,6 +12,7 @@ import { promptText } from "@/core/dialogs";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
 import { fetchRoomDetail, roomLabel, seatCode, useRooms, type Seat } from "@/core/rooms";
+import { stringQuery } from "@/core/urlQuery";
 
 import OrderDetailDialog from "./OrderDetailDialog.vue";
 import { orderStatusLabel, repairApi, type WorkOrder } from "../api";
@@ -23,10 +24,12 @@ const TEXT_MIN = 2;
 const route = useRoute();
 const status = ref<WorkOrder["status"]>();
 const statusOptions = Object.entries(orderStatusLabel).map(([value, label]) => ({ value, label }));
-const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
-  repairApi
-    .GET("/api/v1/repair/orders/mine", { params: { query: { status: status.value, ...p } } })
-    .then((r) => r.data!),
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) =>
+    repairApi
+      .GET("/api/v1/repair/orders/mine", { params: { query: { status: status.value, ...p } } })
+      .then((r) => r.data!),
+  { query: { status: stringQuery(status) } },
 );
 watch(status, reload);
 

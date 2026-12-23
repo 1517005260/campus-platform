@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, toRef } from "vue";
 
 import { useAuthStore } from "@/core/auth/store";
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
@@ -8,6 +8,7 @@ import { confirmAction } from "@/core/dialogs";
 import { fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
+import { booleanQuery, numberQuery, stringQuery } from "@/core/urlQuery";
 
 import { commonApi, type DeptOut, type RoleOut, type UserAdmin } from "../api";
 
@@ -33,10 +34,19 @@ const {
   loading,
   load,
   reload,
-} = usePagedList((p) =>
-  commonApi
-    .GET("/api/v1/admin/users", { params: { query: { ...filters, keyword: filters.keyword || undefined, ...p } } })
-    .then((r) => r.data!),
+} = usePagedList(
+  (p) =>
+    commonApi
+      .GET("/api/v1/admin/users", { params: { query: { ...filters, keyword: filters.keyword || undefined, ...p } } })
+      .then((r) => r.data!),
+  {
+    query: {
+      keyword: stringQuery(toRef(filters, "keyword")),
+      dept_id: numberQuery(toRef(filters, "dept_id")),
+      role: stringQuery(toRef(filters, "role")),
+      active: booleanQuery(toRef(filters, "active")),
+    },
+  },
 );
 
 // ---- 新建 / 编辑资料 ----

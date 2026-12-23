@@ -5,6 +5,7 @@ import { onMounted, ref, watch } from "vue";
 import { fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { roomLabel, useRooms } from "@/core/rooms";
+import { numberQuery, useUrlQuery } from "@/core/urlQuery";
 
 import { outletLabel, seatApi, type RoomDetail, type Seat, type StatusHistoryItem } from "../api";
 
@@ -23,6 +24,7 @@ const sourceLabel: Record<string, string> = {
 
 const { rooms, load: loadRooms } = useRooms();
 const roomId = ref<number>();
+useUrlQuery({ room_id: numberQuery(roomId) });
 const detail = ref<RoomDetail | null>(null);
 const loading = ref(false);
 
@@ -71,6 +73,7 @@ function historyRange(row: StatusHistoryItem): string {
 
 onMounted(() => {
   void loadRooms();
+  if (roomId.value !== undefined) void loadDetail();
 });
 </script>
 
