@@ -7,7 +7,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 预约列表（运营/管理查看）
+         * @description 按业务日期的起止日期范围（含两端）、教室、状态筛选预约，新的在前。
+         *
+         *     错误：400 `INVALID_DATE_RANGE`（结束日期早于开始日期）；404 `NOT_FOUND`（教室不存在）。
+         */
+        get: operations["list_reservations_api_v1_seat_reservations_get"];
         put?: never;
         /**
          * 预约座位
@@ -1140,10 +1146,22 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
             /** Id */
             id: number;
             /** Reservation Id */
             reservation_id: number;
+            room: components["schemas"]["Room"];
+            seat: components["schemas"]["Seat"];
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
         };
     };
     responses: never;
@@ -1154,6 +1172,98 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_reservations_api_v1_seat_reservations_get: {
+        parameters: {
+            query?: {
+                date_from?: string | null;
+                date_to?: string | null;
+                /** @description 页码，从 1 开始 */
+                page?: number;
+                room_id?: number | null;
+                /** @description 每页条数 */
+                size?: number;
+                status?: ("booked" | "checked_in" | "completed" | "cancelled" | "no_show") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ReservationDetail_"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     create_reservation_api_v1_seat_reservations_post: {
         parameters: {
             query?: never;

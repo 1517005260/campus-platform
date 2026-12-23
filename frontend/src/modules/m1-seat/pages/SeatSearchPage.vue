@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import HourRangePicker, { type HourRange } from "@/core/components/HourRangePicker.vue";
 import { addDays, bizNow } from "@/core/format";
 import { showError } from "@/core/http";
-import { DEFAULT_OPEN_HOURS } from "@/core/rooms";
+import { DEFAULT_OPEN_HOURS, roomLabel, useRooms } from "@/core/rooms";
 
 import { outletLabel, seatApi, type SeatSearchItem } from "../api";
 
@@ -30,6 +30,16 @@ function nextBookableSlot(maxHours: number, at: Date = new Date()): HourRange {
 const maxHours = ref(1);
 const range = ref<HourRange>(nextBookableSlot(maxHours.value));
 const outlet = ref<"fixed" | "rail" | undefined>();
+const building = ref<string>();
+const roomId = ref<number>();
+const { rooms, load: loadRooms } = useRooms({ is_study_room: true });
+const buildings = computed(() => [...new Set(rooms.value.map((r) => r.building))]);
+const roomOptions = computed(() => rooms.value.filter((r) => !building.value || r.building === building.value));
+watch(building, () => {
+  if (roomId.value !== undefined && !roomOptions.value.some((r) => r.id === roomId.value)) {
+    roomId.value = undefined;
+  }
+});
 const items = ref<SeatSearchItem[]>([]);
 const total = ref(0);
 const loading = ref(false);
@@ -38,7 +48,16 @@ async function search() {
   loading.value = true;
   try {
     const { data } = await seatApi.GET("/api/v1/seat/seats/search", {
-      params: { query: { ...range.value, outlet: outlet.value, page: 1, size: 50 } },
+      params: {
+        query: {
+          ...range.value,
+          building: building.value || undefined,
+          room_id: roomId.value,
+          outlet: outlet.value,
+          page: 1,
+          size: 50,
+        },
+      },
     });
     items.value = data!.items;
     total.value = data!.total;
@@ -51,6 +70,7 @@ async function search() {
 
 // 进入页面先读取预约参数，再按默认时段搜索，不必先点“搜索”
 onMounted(async () => {
+  void loadRooms();
   try {
     const { data } = await seatApi.GET("/api/v1/seat/settings");
     maxHours.value = data!.max_hours;
@@ -85,6 +105,16 @@ async function reserve(item: SeatSearchItem) {
   <el-form inline @submit.prevent="search">
     <el-form-item label="时段">
       <HourRangePicker v-model="range" :max-hours="maxHours" :min-date="bizNow().date" />
+    </el-form-item>
+    <el-form-item label="楼宇">
+      <el-select v-model="building" clearable filterable placeholder="不限" style="width: 160px">
+        <el-option v-for="b in buildings" :key="b" :label="b" :value="b" />
+      </el-select>
+    </el-form-item>
+    <el-form-item label="教室">
+      <el-select v-model="roomId" clearable filterable placeholder="不限" style="width: 190px">
+        <el-option v-for="r in roomOptions" :key="r.id" :label="roomLabel(r)" :value="r.id" />
+      </el-select>
     </el-form-item>
     <el-form-item label="插座">
       <el-select v-model="outlet" clearable placeholder="不限" style="width: 140px">

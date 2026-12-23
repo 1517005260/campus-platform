@@ -92,10 +92,11 @@ stateDiagram-v2
 |---|---|
 | `POST /api/v1/seat/reservations (seat_id, date, start_hour, end_hour) -> Reservation` \| `seat:reserve` | 错误码见 5.5 |
 | `GET /api/v1/seat/reservations/mine (status?, page, size) -> Page[ReservationDetail]` \| `seat:reserve` | 含座位与教室信息 |
+| `GET /api/v1/seat/reservations (date_from?, date_to?, room_id?, status?, page, size) -> Page[ReservationDetail]` \| `seat:stats` | 运营/管理端查看预约情况，按业务日期范围（含两端，与预约时段重叠）、教室、状态筛选 |
 | `POST /api/v1/seat/reservations/{id}/cancel () -> Reservation` \| `seat:reserve` | 只能取消自己未开始的预约 |
 | `POST /api/v1/seat/reservations/{id}/rebook (date, start_hour, end_hour) -> Reservation` \| `seat:reserve` | 历史复用：同一座位新时段 |
 | `POST /api/v1/seat/reservations/{id}/check-in (code) -> Reservation` \| `seat:reserve` | |
-| `GET /api/v1/seat/violations/mine (page, size) -> Page[ViolationOut]` \| `seat:reserve` | |
+| `GET /api/v1/seat/violations/mine (page, size) -> Page[ViolationOut]` \| `seat:reserve` | 含违约预约的教室、座位与时段 |
 
 ### 5.3 参数与统计
 

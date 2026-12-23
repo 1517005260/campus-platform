@@ -164,6 +164,10 @@ class ViolationOut(BaseModel):
     id: int
     reservation_id: int
     created_at: AwareDatetime
+    room: Room
+    seat: Seat
+    start_at: AwareDatetime
+    end_at: AwareDatetime
 
 
 # ---------- 管理与统计 ----------

@@ -1,4 +1,6 @@
-"""个人预约、签到、违约记录。"""
+"""个人预约、管理端预约情况、签到、违约记录。"""
+
+from datetime import date
 
 from campus_common.auth import CurrentUser, require_perm
 from campus_common.db import SessionDep
@@ -26,6 +28,29 @@ async def create_reservation(
     404 `NOT_FOUND`（座位不存在）；403 `DEPT_RESTRICTED`；
     409 `SEAT_NOT_AVAILABLE`（座位或教室停用、被预约、被 M2/M3 占用）、`USER_TIME_CONFLICT`。"""
     return await reservation_service.create_reservation(session, user, body.seat_id, body)
+
+
+@router.get("/reservations", summary="预约列表（运营/管理查看）", response_model=Page[s.ReservationDetail])
+async def list_reservations(
+    session: SessionDep,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    room_id: int | None = None,
+    status: s.ReservationStatus | None = None,
+    user: Student = Depends(require_perm("seat:stats")),
+    p: PageParams = Depends(page_params),
+):
+    """按业务日期的起止日期范围（含两端）、教室、状态筛选预约，新的在前。
+
+    错误：400 `INVALID_DATE_RANGE`（结束日期早于开始日期）；404 `NOT_FOUND`（教室不存在）。"""
+    return await reservation_service.list_reservations(
+        session,
+        date_from=date_from,
+        date_to=date_to,
+        room_id=room_id,
+        status=status,
+        params=p,
+    )
 
 
 @router.get("/reservations/mine", summary="我的预约历史", response_model=Page[s.ReservationDetail])
