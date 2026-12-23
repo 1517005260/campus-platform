@@ -39,6 +39,16 @@ const m: AppModule = {
       meta: { title: "运营统计", perms: ["seat:stats"] },
     },
     {
+      path: "/seat/reservations",
+      component: () => import("./pages/ReservationsAdminPage.vue"),
+      meta: { title: "预约情况", perms: ["seat:stats"] },
+    },
+    {
+      path: "/seat/history",
+      component: () => import("./pages/SeatHistoryPage.vue"),
+      meta: { title: "座位状态历史", perms: ["seat:stats", "seat:room_manage"] },
+    },
+    {
       path: "/seat/settings",
       component: () => import("./pages/SeatSettingsPage.vue"),
       meta: { title: "系统参数", perms: ["seat:config"] },
@@ -51,6 +61,8 @@ const m: AppModule = {
     { title: "教室与座位管理", path: "/seat/rooms", perms: ["seat:room_manage"] },
     { title: "签到屏", path: "/seat/checkin", perms: ["seat:checkin_code"] },
     { title: "运营统计", path: "/seat/stats", perms: ["seat:stats"] },
+    { title: "预约情况", path: "/seat/reservations", perms: ["seat:stats"] },
+    { title: "座位状态历史", path: "/seat/history", perms: ["seat:stats", "seat:room_manage"] },
     { title: "系统参数", path: "/seat/settings", perms: ["seat:config"] },
   ],
 };

@@ -185,10 +185,17 @@ onMounted(async () => {
         v-model:size="violationsSize"
       >
         <el-table-column label="编号" prop="id" width="80" />
-        <el-table-column label="关联预约号" prop="reservation_id" />
-        <el-table-column label="记录时间">
+        <el-table-column label="自习室">
+          <template #default="{ row }">{{ row.room.building }} {{ row.room.name }}</template>
+        </el-table-column>
+        <el-table-column label="座位" prop="seat.code" width="90" />
+        <el-table-column label="预约时段">
+          <template #default="{ row }"> {{ fmtTime(row.start_at) }} 至 {{ fmtTime(row.end_at) }} </template>
+        </el-table-column>
+        <el-table-column label="记录时间" width="180">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
+        <el-table-column label="关联预约号" prop="reservation_id" width="100" />
       </PaginatedTable>
     </el-tab-pane>
   </el-tabs>

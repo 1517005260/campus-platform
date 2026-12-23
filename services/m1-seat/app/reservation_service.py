@@ -1,10 +1,12 @@
 """个人预约的创建、取消、查询和历史复订。可约规则来自 app.shared，与搜索一致。"""
 
+from datetime import date, timedelta
+
 from campus_common.auth import CurrentUser
 from campus_common.db import constraint_errors
 from campus_common.errors import AppError, not_found
 from campus_common.pagination import Page, PageParams, paginate
-from campus_common.timeutil import now
+from campus_common.timeutil import at_hour, now
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -17,6 +19,7 @@ from app.shared import (
     check_slot,
     has_started,
     lock_room,
+    overlaps,
     own_reservation,
     release_reservation,
     seat_rules,
@@ -137,6 +140,45 @@ async def my_reservations(
     )
 
 
+async def list_reservations(
+    session: AsyncSession,
+    *,
+    date_from: date | None,
+    date_to: date | None,
+    room_id: int | None,
+    status: s.ReservationStatus | None,
+    params: PageParams,
+) -> Page[s.ReservationDetail]:
+    """管理端按日期范围、教室、状态查看预约情况（新的在前）。"""
+    if date_from is not None and date_to is not None and date_to < date_from:
+        raise AppError(400, "INVALID_DATE_RANGE", "结束日期不能早于开始日期")
+    conditions = []
+    if room_id is not None:
+        if await session.get(Room, room_id) is None:
+            raise not_found("教室", room_id)
+        conditions.append(Reservation.room_id == room_id)
+    if status is not None:
+        conditions.append(Reservation.status == status)
+    if date_from is not None or date_to is not None:
+        range_start = at_hour(date_from, 0) if date_from is not None else None
+        range_end = at_hour(date_to + timedelta(days=1), 0) if date_to is not None else None
+        if range_start is not None and range_end is not None:
+            conditions.append(overlaps(Reservation.start_at, Reservation.end_at, range_start, range_end))
+        elif range_start is not None:
+            conditions.append(Reservation.end_at > range_start)
+        else:
+            conditions.append(Reservation.start_at < range_end)
+    return await paginate(
+        session,
+        select(Reservation)
+        .where(*conditions)
+        .options(selectinload(Reservation.seat), selectinload(Reservation.room))
+        .order_by(Reservation.start_at.desc(), Reservation.id.desc()),
+        params,
+        lambda row: s.ReservationDetail.model_validate(row, from_attributes=True),
+    )
+
+
 async def my_violations(
     session: AsyncSession,
     user: CurrentUser,
@@ -144,9 +186,20 @@ async def my_violations(
 ) -> Page[s.ViolationOut]:
     return await paginate(
         session,
-        select(Violation)
+        select(Violation, Reservation, Room, Seat)
+        .join(Reservation, Reservation.id == Violation.reservation_id)
+        .join(Room, Room.id == Reservation.room_id)
+        .join(Seat, Seat.id == Reservation.seat_id)
         .where(Violation.user_id == user.id)
         .order_by(Violation.created_at.desc(), Violation.id.desc()),
         params,
-        lambda row: s.ViolationOut.model_validate(row, from_attributes=True),
+        lambda row: s.ViolationOut(
+            id=row[0].id,
+            reservation_id=row[0].reservation_id,
+            created_at=row[0].created_at,
+            room=s.Room.model_validate(row[2], from_attributes=True),
+            seat=s.Seat.model_validate(row[3], from_attributes=True),
+            start_at=row[1].start_at,
+            end_at=row[1].end_at,
+        ),
     )
