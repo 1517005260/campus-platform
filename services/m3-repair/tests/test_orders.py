@@ -12,7 +12,7 @@ from campus_common.testing import NOW, user_headers
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError
 
-from tests.conftest import DISPATCHER_ID, MANAGER_ID, REPORTER_ID, WORKER_ID
+from tests.conftest import DISPATCHER_ID, MANAGER_ID, REPORTER_ID, WORKER, WORKER_ID
 
 pytestmark = [pytest.mark.db, pytest.mark.usefixtures("db")]
 
@@ -331,6 +331,19 @@ def test_reason_and_note_need_two_non_blank_characters(
 
 
 # ---------- 派单 ----------
+
+
+def test_list_workers_for_dispatch_and_manage(
+    client, as_reporter, as_dispatcher, as_worker, as_manager, common_calls
+):
+    resp = client.get("/api/v1/repair/workers", headers=as_dispatcher)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == [WORKER]
+    assert common_calls[-1][:2] == ("GET", "/internal/v1/users")
+    assert common_calls[-1][2]["params"] == {"perm": "repair:work"}
+    assert client.get("/api/v1/repair/workers", headers=as_manager).status_code == 200
+    assert client.get("/api/v1/repair/workers", headers=as_worker).status_code == 403
+    assert client.get("/api/v1/repair/workers", headers=as_reporter).status_code == 403
 
 
 def test_dispatch_requires_assignee_with_repair_work(client, db, as_reporter, as_dispatcher, common_calls):

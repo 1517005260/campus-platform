@@ -1,12 +1,19 @@
 <script setup lang="ts">
-/** 工单详情对话框：基本信息 + 处理时间线。教室名称由打开它的页面给出（页面已加载教室列表）。 */
+/** 工单详情对话框：基本信息、验收评价 + 处理时间线。教室名称由打开它的页面给出（页面已加载教室列表）。 */
+import { computed } from "vue";
+
 import { fmtTime } from "@/core/format";
 import { seatCode } from "@/core/rooms";
 
 import { orderStatusLabel, timelineActionLabel, type WorkOrder } from "../api";
 
 const visible = defineModel<boolean>({ required: true });
-defineProps<{ order: WorkOrder | null; roomName: string }>();
+const props = defineProps<{ order: WorkOrder | null; roomName: string }>();
+
+const acceptance = computed(() => {
+  if (!props.order) return null;
+  return [...props.order.timeline].reverse().find((t) => t.action === "accept" || t.action === "admin_accept") ?? null;
+});
 
 /** 只把 http(s) 链接渲染成可点击的链接，其他内容（如 javascript:）按文本显示 */
 const isWebLink = (url: string) => /^https?:\/\//i.test(url);
@@ -37,10 +44,25 @@ const isWebLink = (url: string) => /^https?:\/\//i.test(url);
             <span v-else class="photo">{{ p }}</span>
           </template>
         </el-descriptions-item>
-        <el-descriptions-item label="评分">
-          {{ order.rating !== null ? `${order.rating} / 5` : "未评价" }}
-        </el-descriptions-item>
       </el-descriptions>
+
+      <el-card header="验收评价" style="margin-top: 16px">
+        <template v-if="order.rating !== null">
+          <div class="rating-row">
+            <span class="rating-label">评分</span>
+            <el-rate :model-value="order.rating ?? 0" disabled show-score score-template="{value} 星" />
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">意见</span>
+            <span>{{ acceptance?.note || "（未填写）" }}</span>
+          </div>
+          <div v-if="acceptance" class="rating-row">
+            <span class="rating-label">验收方式</span>
+            <span>{{ acceptance.action === "admin_accept" ? "管理员代验收" : "报修人验收" }}</span>
+          </div>
+        </template>
+        <el-empty v-else description="尚未验收评价" :image-size="50" />
+      </el-card>
 
       <el-card header="处理时间线" style="margin-top: 16px">
         <el-timeline>
@@ -66,6 +88,16 @@ const isWebLink = (url: string) => /^https?:\/\//i.test(url);
 </template>
 
 <style scoped>
+.rating-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.rating-label {
+  width: 70px;
+  color: var(--el-text-color-secondary);
+}
 .photo {
   display: block;
   word-break: break-all;

@@ -1,41 +1,65 @@
 <script setup lang="ts">
 /**
- * 工单看板：调度员派单（指定维修工、截止时间、是否下架教室），
- * 维修工开始维修/完工，报修人视角看状态与升级情况。
+ * 工单看板：调度员派单（从拥有维修权限的用户中选择维修工、截止时间、是否下架教室），
+ * 维修工开始维修/完工；按状态、教室、维修工、是否升级筛选；repair:manage 可到时代验收。
  */
 import { ElMessage } from "element-plus";
-import { onMounted, reactive, ref, watch } from "vue";
+import { onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { confirmAction } from "@/core/dialogs";
 import { bizIso, bizWallTime, fmtTime, isPastDate } from "@/core/format";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
-import { useRooms } from "@/core/rooms";
+import { roomLabel, useRooms } from "@/core/rooms";
 import { useAuthStore } from "@/core/auth/store";
 
 import OrderDetailDialog from "./OrderDetailDialog.vue";
-import { orderStatusLabel, repairApi, type WorkOrder } from "../api";
+import { orderStatusLabel, repairApi, type RepairSettings, type UserBrief, type WorkOrder } from "../api";
 
 const auth = useAuthStore();
-const { load: loadRooms, nameOf } = useRooms();
+const route = useRoute();
+const { rooms, load: loadRooms, nameOf } = useRooms();
 
 /** ---- 列表与筛选 ---- */
 const status = ref<WorkOrder["status"]>();
 const escalated = ref(false);
+const roomId = ref<number>();
+const assigneeId = ref<number>();
+const workers = ref<UserBrief[]>([]);
+const canFilterWorkers = auth.can("repair:dispatch", "repair:manage");
 const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
   repairApi
     .GET("/api/v1/repair/orders", {
-      params: { query: { status: status.value, escalated: escalated.value || undefined, ...p } },
+      params: {
+        query: {
+          status: status.value,
+          room_id: roomId.value,
+          assignee_id: assigneeId.value,
+          escalated: escalated.value || undefined,
+          ...p,
+        },
+      },
     })
     .then((r) => r.data!),
 );
-watch([status, escalated], reload);
+watch([status, escalated, roomId, assigneeId], reload);
 
 const statusOptions = Object.entries(orderStatusLabel).map(([value, label]) => ({ value, label }));
 
 /** 开始维修、完工只有被指派的维修工能做（后端校验 NOT_ASSIGNEE） */
 const isAssignee = (o: WorkOrder) => o.assignee !== null && o.assignee.id === auth.user?.id;
+
+async function loadWorkers() {
+  if (!canFilterWorkers) return;
+  try {
+    const { data } = await repairApi.GET("/api/v1/repair/workers");
+    workers.value = data!;
+  } catch (e) {
+    showError(e);
+  }
+}
 
 /** ---- 派单 ---- */
 const dispatching = ref<WorkOrder | null>(null);
@@ -59,7 +83,7 @@ function openDispatch(o: WorkOrder) {
 
 async function dispatch() {
   if (!dispatching.value || !dispatchForm.assignee_id) {
-    ElMessage.warning("请填写维修工用户 ID");
+    ElMessage.warning("请选择维修工");
     return;
   }
   dispatchSubmitting.value = true;
@@ -133,7 +157,73 @@ async function complete() {
   }
 }
 
-/** ---- 详情 ---- */
+/** ---- 管理员代验收（REQ-M3-08） ---- */
+const repairSettings = ref<RepairSettings | null>(null);
+const nowMs = ref(Date.now());
+let clock: ReturnType<typeof setInterval> | undefined;
+
+async function loadSettings() {
+  if (!auth.can("repair:manage")) return;
+  try {
+    const { data } = await repairApi.GET("/api/v1/repair/settings");
+    repairSettings.value = data!;
+  } catch (e) {
+    showError(e);
+  }
+}
+
+/** 管理员可代验收的最早时刻 = 最近一次完工时间 + admin_accept_after_hours */
+function adminAcceptAt(o: WorkOrder): Date | null {
+  if (!repairSettings.value) return null;
+  const completed = [...o.timeline].reverse().find((t) => t.action === "complete");
+  if (!completed) return null;
+  return new Date(new Date(completed.at).getTime() + repairSettings.value.admin_accept_after_hours * 3600_000);
+}
+
+function adminAcceptTooEarly(o: WorkOrder): boolean {
+  const at = adminAcceptAt(o);
+  return at !== null && nowMs.value < at.getTime();
+}
+
+function adminAcceptHint(o: WorkOrder): string {
+  const at = adminAcceptAt(o);
+  if (!at || !repairSettings.value) return "";
+  return `完工满 ${repairSettings.value.admin_accept_after_hours} 小时后可代验收（${fmtTime(at)} 起）`;
+}
+
+const accepting = ref<WorkOrder | null>(null);
+const acceptForm = reactive({ rating: 5, comment: "" });
+const acceptSubmitting = ref(false);
+
+function openAdminAccept(o: WorkOrder) {
+  accepting.value = o;
+  acceptForm.rating = 5;
+  acceptForm.comment = "";
+}
+
+async function adminAccept() {
+  if (!accepting.value) return;
+  if (acceptForm.rating < 1) {
+    ElMessage.warning("请选择评分");
+    return;
+  }
+  acceptSubmitting.value = true;
+  try {
+    await repairApi.POST("/api/v1/repair/orders/{order_id}/accept", {
+      params: { path: { order_id: accepting.value.id } },
+      body: { rating: acceptForm.rating, comment: acceptForm.comment.trim() || null },
+    });
+    ElMessage.success("已代为验收");
+    accepting.value = null;
+    await load();
+  } catch (e) {
+    showError(e);
+  } finally {
+    acceptSubmitting.value = false;
+  }
+}
+
+/** ---- 详情与通知跳转 ---- */
 const detailVisible = ref(false);
 const detailOrder = ref<WorkOrder | null>(null);
 
@@ -142,10 +232,34 @@ function showDetail(o: WorkOrder) {
   detailVisible.value = true;
 }
 
+/** 通知点击跳转过来时，按 URL 上的 order_id 打开对应工单详情 */
+async function openFromQuery(raw: unknown) {
+  const id = Number(Array.isArray(raw) ? raw[0] : raw);
+  if (!Number.isInteger(id) || id <= 0) return;
+  try {
+    const { data } = await repairApi.GET("/api/v1/repair/orders/{order_id}", {
+      params: { path: { order_id: id } },
+    });
+    showDetail(data!);
+  } catch (e) {
+    showError(e);
+  }
+}
+
+watch(
+  () => route.query.order_id,
+  (raw) => void openFromQuery(raw),
+  { immediate: true },
+);
+
 onMounted(() => {
   void load();
   void loadRooms();
+  void loadWorkers();
+  void loadSettings();
+  clock = setInterval(() => (nowMs.value = Date.now()), 30_000);
 });
+onUnmounted(() => clearInterval(clock));
 </script>
 
 <template>
@@ -153,6 +267,16 @@ onMounted(() => {
     <el-form-item label="状态">
       <el-select v-model="status" clearable placeholder="全部" style="width: 130px">
         <el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
+      </el-select>
+    </el-form-item>
+    <el-form-item label="教室">
+      <el-select v-model="roomId" clearable filterable placeholder="全部" style="width: 180px">
+        <el-option v-for="r in rooms" :key="r.id" :label="roomLabel(r)" :value="r.id" />
+      </el-select>
+    </el-form-item>
+    <el-form-item v-if="canFilterWorkers" label="维修工">
+      <el-select v-model="assigneeId" clearable filterable placeholder="全部" style="width: 160px">
+        <el-option v-for="w in workers" :key="w.id" :label="`${w.name}（${w.username}）`" :value="w.id" />
       </el-select>
     </el-form-item>
     <el-form-item label="只看已升级">
@@ -183,7 +307,7 @@ onMounted(() => {
         <span v-else>0</span>
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="210">
+    <el-table-column label="操作" width="240">
       <template #default="{ row }">
         <el-button size="small" link type="primary" @click="showDetail(row)">详情</el-button>
         <el-button
@@ -210,6 +334,17 @@ onMounted(() => {
         >
           完工
         </el-button>
+        <el-tooltip
+          v-if="auth.can('repair:manage') && row.status === 'pending_acceptance'"
+          :disabled="!adminAcceptTooEarly(row)"
+          :content="adminAcceptHint(row)"
+        >
+          <span>
+            <el-button size="small" type="success" :disabled="adminAcceptTooEarly(row)" @click="openAdminAccept(row)">
+              代为验收
+            </el-button>
+          </span>
+        </el-tooltip>
       </template>
     </el-table-column>
   </PaginatedTable>
@@ -221,9 +356,15 @@ onMounted(() => {
     @close="dispatching = null"
   >
     <el-form label-width="100px">
-      <el-form-item label="维修工 ID" required>
-        <el-input-number v-model="dispatchForm.assignee_id" :min="1" />
-        <span class="hint">拥有维修权限的用户编号</span>
+      <el-form-item label="维修工" required>
+        <el-select
+          v-model="dispatchForm.assignee_id"
+          filterable
+          placeholder="选择拥有维修权限的用户"
+          style="width: 100%"
+        >
+          <el-option v-for="w in workers" :key="w.id" :label="`${w.name}（${w.username}）`" :value="w.id" />
+        </el-select>
       </el-form-item>
       <el-form-item label="处理截止" required>
         <el-date-picker
@@ -262,6 +403,26 @@ onMounted(() => {
     <template #footer>
       <el-button @click="completing = null">取消</el-button>
       <el-button type="primary" :loading="completeSubmitting" @click="complete">提交完工</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog
+    :model-value="accepting !== null"
+    :title="`代为验收 · 工单 #${accepting?.id}`"
+    width="420px"
+    @close="accepting = null"
+  >
+    <el-form label-width="70px">
+      <el-form-item label="评分">
+        <el-rate v-model="acceptForm.rating" />
+      </el-form-item>
+      <el-form-item label="意见">
+        <el-input v-model="acceptForm.comment" type="textarea" :rows="2" maxlength="500" placeholder="可选" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="accepting = null">取消</el-button>
+      <el-button type="primary" :loading="acceptSubmitting" @click="adminAccept">确认代验收</el-button>
     </template>
   </el-dialog>
 

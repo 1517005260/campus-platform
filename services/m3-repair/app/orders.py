@@ -227,6 +227,11 @@ async def complete(
 # ---------- 查询与配置 ----------
 
 
+async def list_workers() -> list[s.UserBrief]:
+    """派单与看板筛选用：拥有 repair:work 的启用用户（经 common 内部接口查询）。"""
+    return await clients.users_with_perm("repair:work")
+
+
 async def list_mine(
     session: AsyncSession, user: CurrentUser, status: s.OrderStatus | None, params: PageParams
 ) -> Page[s.WorkOrder]:

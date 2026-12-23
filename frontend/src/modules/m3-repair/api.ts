@@ -4,6 +4,7 @@ import { createApi } from "@/core/http";
 export const repairApi = createApi<paths>();
 
 export type WorkOrder = components["schemas"]["WorkOrder"];
+export type UserBrief = components["schemas"]["UserBrief"];
 export type OrderCreate = components["schemas"]["OrderCreate"];
 export type TimelineItem = components["schemas"]["TimelineItem"];
 export type RepairSettings = components["schemas"]["RepairSettings"];
