@@ -13,6 +13,7 @@ import { bizIso, bizWallTime, fmtTime, isPastDate } from "@/core/format";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
 import { roomLabel, useRooms } from "@/core/rooms";
+import { booleanQuery, numberQuery, stringQuery } from "@/core/urlQuery";
 import { useAuthStore } from "@/core/auth/store";
 
 import OrderDetailDialog from "./OrderDetailDialog.vue";
@@ -29,20 +30,29 @@ const roomId = ref<number>();
 const assigneeId = ref<number>();
 const workers = ref<UserBrief[]>([]);
 const canFilterWorkers = auth.can("repair:dispatch", "repair:manage");
-const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
-  repairApi
-    .GET("/api/v1/repair/orders", {
-      params: {
-        query: {
-          status: status.value,
-          room_id: roomId.value,
-          assignee_id: assigneeId.value,
-          escalated: escalated.value || undefined,
-          ...p,
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) =>
+    repairApi
+      .GET("/api/v1/repair/orders", {
+        params: {
+          query: {
+            status: status.value,
+            room_id: roomId.value,
+            assignee_id: assigneeId.value,
+            escalated: escalated.value || undefined,
+            ...p,
+          },
         },
-      },
-    })
-    .then((r) => r.data!),
+      })
+      .then((r) => r.data!),
+  {
+    query: {
+      status: stringQuery(status),
+      room_id: numberQuery(roomId),
+      assignee_id: numberQuery(assigneeId),
+      escalated: booleanQuery(escalated),
+    },
+  },
 );
 watch([status, escalated, roomId, assigneeId], reload);
 

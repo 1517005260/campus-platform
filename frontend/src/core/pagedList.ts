@@ -10,18 +10,40 @@
 import { ref, watch, type Ref } from "vue";
 
 import { showError } from "@/core/http";
+import { numberQuery, useUrlQuery, type QueryField } from "@/core/urlQuery";
 
 export interface PageOf<T> {
   items: T[];
   total: number;
 }
 
-export function usePagedList<T>(fetchPage: (p: { page: number; size: number }) => Promise<PageOf<T>>) {
+export interface PagedListOptions {
+  /** 需要同步到 URL 的筛选条件，key 为 URL 参数名 */
+  query?: Record<string, QueryField>;
+  /** 页码 / 每页条数的 URL 参数名，默认 page / size */
+  pageKey?: string;
+  sizeKey?: string;
+  /** 是否把页码与筛选同步到 URL，默认同步 */
+  syncUrl?: boolean;
+}
+
+export function usePagedList<T>(
+  fetchPage: (p: { page: number; size: number }) => Promise<PageOf<T>>,
+  options: PagedListOptions = {},
+) {
   const items = ref([]) as Ref<T[]>;
   const total = ref(0);
   const page = ref(1);
   const size = ref(10);
   const loading = ref(false);
+
+  if (options.syncUrl !== false) {
+    useUrlQuery({
+      ...(options.query ?? {}),
+      [options.pageKey ?? "page"]: numberQuery(page),
+      [options.sizeKey ?? "size"]: numberQuery(size),
+    });
+  }
 
   async function load() {
     loading.value = true;

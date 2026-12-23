@@ -6,6 +6,7 @@ import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { fmtTime } from "@/core/format";
 import { usePagedList } from "@/core/pagedList";
 import { roomLabel, useRooms } from "@/core/rooms";
+import { numberQuery, stringQuery } from "@/core/urlQuery";
 
 import { seatApi, type ReservationDetail } from "../api";
 
@@ -31,20 +32,29 @@ const roomId = ref<number>();
 const status = ref<ReservationDetail["status"]>();
 const { rooms, load: loadRooms } = useRooms({ is_study_room: true });
 
-const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
-  seatApi
-    .GET("/api/v1/seat/reservations", {
-      params: {
-        query: {
-          date_from: dateFrom.value || undefined,
-          date_to: dateTo.value || undefined,
-          room_id: roomId.value,
-          status: status.value,
-          ...p,
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) =>
+    seatApi
+      .GET("/api/v1/seat/reservations", {
+        params: {
+          query: {
+            date_from: dateFrom.value || undefined,
+            date_to: dateTo.value || undefined,
+            room_id: roomId.value,
+            status: status.value,
+            ...p,
+          },
         },
-      },
-    })
-    .then((r) => r.data!),
+      })
+      .then((r) => r.data!),
+  {
+    query: {
+      date_from: stringQuery(dateFrom),
+      date_to: stringQuery(dateTo),
+      room_id: numberQuery(roomId),
+      status: stringQuery(status),
+    },
+  },
 );
 watch([dateFrom, dateTo, roomId, status], reload);
 

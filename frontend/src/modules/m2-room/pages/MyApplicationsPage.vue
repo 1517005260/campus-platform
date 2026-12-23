@@ -7,6 +7,7 @@ import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
+import { stringQuery } from "@/core/urlQuery";
 
 import { applicationStatusLabel, roomApi, type Application, type Eligibility } from "../api";
 import { withdrawAction, withdrawApplication } from "../withdraw";
@@ -18,10 +19,12 @@ const statusOptions = (Object.keys(applicationStatusLabel) as Application["statu
   value,
   label: applicationStatusLabel[value],
 }));
-const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
-  roomApi
-    .GET("/api/v1/room/applications/mine", { params: { query: { status: status.value, ...p } } })
-    .then((r) => r.data!),
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) =>
+    roomApi
+      .GET("/api/v1/room/applications/mine", { params: { query: { status: status.value, ...p } } })
+      .then((r) => r.data!),
+  { query: { status: stringQuery(status) } },
 );
 watch(status, reload);
 

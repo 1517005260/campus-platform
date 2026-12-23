@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 
 import HourRangePicker, { type HourRange } from "@/core/components/HourRangePicker.vue";
 import { addDays, bizNow } from "@/core/format";
 import { showError } from "@/core/http";
 import { DEFAULT_OPEN_HOURS, roomLabel, useRooms } from "@/core/rooms";
+import { numberQuery, queryField, stringQuery, useUrlQuery } from "@/core/urlQuery";
 
 import { outletLabel, seatApi, type SeatSearchItem } from "../api";
 
@@ -27,6 +29,8 @@ function nextBookableSlot(maxHours: number, at: Date = new Date()): HourRange {
 }
 
 // 单次预约上限来自系统参数，加载完成前按 1 小时处理
+const route = useRoute();
+const hasUrlRange = Boolean(route.query.date && route.query.start_hour && route.query.end_hour);
 const maxHours = ref(1);
 const range = ref<HourRange>(nextBookableSlot(maxHours.value));
 const outlet = ref<"fixed" | "rail" | undefined>();
@@ -35,6 +39,35 @@ const roomId = ref<number>();
 const { rooms, load: loadRooms } = useRooms({ is_study_room: true });
 const buildings = computed(() => [...new Set(rooms.value.map((r) => r.building))]);
 const roomOptions = computed(() => rooms.value.filter((r) => !building.value || r.building === building.value));
+useUrlQuery({
+  date: queryField(
+    () => range.value.date,
+    (value) => (range.value.date = value),
+    (raw) => raw,
+    (value) => value || undefined,
+  ),
+  start_hour: queryField(
+    () => range.value.start_hour,
+    (value) => (range.value.start_hour = value),
+    (raw) => {
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : range.value.start_hour;
+    },
+    (value) => (Number.isFinite(value) ? String(value) : undefined),
+  ),
+  end_hour: queryField(
+    () => range.value.end_hour,
+    (value) => (range.value.end_hour = value),
+    (raw) => {
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : range.value.end_hour;
+    },
+    (value) => (Number.isFinite(value) ? String(value) : undefined),
+  ),
+  building: stringQuery(building),
+  room_id: numberQuery(roomId),
+  outlet: stringQuery(outlet),
+});
 watch(building, () => {
   if (roomId.value !== undefined && !roomOptions.value.some((r) => r.id === roomId.value)) {
     roomId.value = undefined;
@@ -78,7 +111,7 @@ onMounted(async () => {
     showError(e);
     return;
   }
-  range.value = nextBookableSlot(maxHours.value);
+  if (!hasUrlRange) range.value = nextBookableSlot(maxHours.value);
   await search();
 });
 

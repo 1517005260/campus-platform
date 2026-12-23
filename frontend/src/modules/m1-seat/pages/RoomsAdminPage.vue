@@ -13,6 +13,7 @@ import { confirmAction } from "@/core/dialogs";
 import { fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
+import { stringQuery } from "@/core/urlQuery";
 
 import {
   outletLabel,
@@ -58,10 +59,14 @@ const {
   loading,
   load,
   reload,
-} = usePagedList((p) =>
-  seatApi
-    .GET("/api/v1/seat/rooms", { params: { query: { building: building.value || undefined, type: type.value, ...p } } })
-    .then((r) => r.data!),
+} = usePagedList(
+  (p) =>
+    seatApi
+      .GET("/api/v1/seat/rooms", {
+        params: { query: { building: building.value || undefined, type: type.value, ...p } },
+      })
+      .then((r) => r.data!),
+  { query: { building: stringQuery(building), type: stringQuery(type) } },
 );
 
 /** ---- 新建 / 编辑教室 ---- */

@@ -8,6 +8,7 @@ import { fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { useNotificationStore } from "@/core/notifications";
 import { usePagedList } from "@/core/pagedList";
+import { booleanQuery } from "@/core/urlQuery";
 
 import { commonApi, type NotificationOut } from "../api";
 
@@ -15,10 +16,12 @@ const store = useNotificationStore();
 const router = useRouter();
 const auth = useAuthStore();
 const onlyUnread = ref(false);
-const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
-  commonApi
-    .GET("/api/v1/notifications", { params: { query: { unread: onlyUnread.value || undefined, ...p } } })
-    .then((r) => r.data!),
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) =>
+    commonApi
+      .GET("/api/v1/notifications", { params: { query: { unread: onlyUnread.value || undefined, ...p } } })
+      .then((r) => r.data!),
+  { query: { unread: booleanQuery(onlyUnread) } },
 );
 
 async function markRead(n: NotificationOut) {

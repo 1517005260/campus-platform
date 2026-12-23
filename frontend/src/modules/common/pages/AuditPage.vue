@@ -1,31 +1,53 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, toRef } from "vue";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { bizIso, fmtTime } from "@/core/format";
 import { usePagedList } from "@/core/pagedList";
+import { stringQuery } from "@/core/urlQuery";
 
 import { commonApi, moduleLabel } from "../api";
 
 const filters = reactive({ actor_id: "", module: "", action: "", target_type: "", target_id: "" });
 /** [起, 止)，选择器给出业务时区（北京时间）的墙上时间，提交时用 bizIso 加上 +08:00 */
-const range = ref<[string, string] | null>(null);
-
-const { items, total, page, size, loading, load, reload } = usePagedList((p) => {
-  const query = Object.fromEntries(Object.entries(filters).filter(([, v]) => v.trim()));
-  return commonApi
-    .GET("/api/v1/audit", {
-      params: {
-        query: {
-          ...query,
-          date_from: range.value ? bizIso(range.value[0]) : undefined,
-          date_to: range.value ? bizIso(range.value[1]) : undefined,
-          ...p,
-        },
-      },
-    })
-    .then((r) => r.data!);
+const dateFrom = ref<string>();
+const dateTo = ref<string>();
+const range = computed<[string, string] | null>({
+  get: () => (dateFrom.value && dateTo.value ? ([dateFrom.value, dateTo.value] as [string, string]) : null),
+  set: (value: [string, string] | null) => {
+    dateFrom.value = value?.[0];
+    dateTo.value = value?.[1];
+  },
 });
+
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) => {
+    const query = Object.fromEntries(Object.entries(filters).filter(([, v]) => v.trim()));
+    return commonApi
+      .GET("/api/v1/audit", {
+        params: {
+          query: {
+            ...query,
+            date_from: dateFrom.value ? bizIso(dateFrom.value) : undefined,
+            date_to: dateTo.value ? bizIso(dateTo.value) : undefined,
+            ...p,
+          },
+        },
+      })
+      .then((r) => r.data!);
+  },
+  {
+    query: {
+      actor_id: stringQuery(toRef(filters, "actor_id")),
+      module: stringQuery(toRef(filters, "module")),
+      action: stringQuery(toRef(filters, "action")),
+      target_type: stringQuery(toRef(filters, "target_type")),
+      target_id: stringQuery(toRef(filters, "target_id")),
+      date_from: stringQuery(dateFrom),
+      date_to: stringQuery(dateTo),
+    },
+  },
+);
 
 const actorLabel: Record<string, string> = { user: "用户", service: "服务", system: "系统" };
 
