@@ -49,6 +49,17 @@ function removeLevel(flow: ApprovalFlow, i: number) {
   flow.levels.forEach((l, idx) => (l.level = idx + 1));
 }
 
+/** 调整审批级顺序：交换数组元素后重排序号（后端要求 level 从 1 连续递增） */
+function moveLevel(flow: ApprovalFlow, index: number, delta: -1 | 1) {
+  const target = index + delta;
+  const current = flow.levels[index];
+  const other = flow.levels[target];
+  if (!current || !other) return;
+  flow.levels[index] = other;
+  flow.levels[target] = current;
+  flow.levels.forEach((l, idx) => (l.level = idx + 1));
+}
+
 async function loadFlows() {
   flowsLoading.value = true;
   try {
@@ -175,6 +186,8 @@ onMounted(() => {
         <span>{{ scopePerm[l.scope] }}</span>
         <span class="timeout">超时（小时）</span>
         <el-input-number v-model="l.timeout_hours" :min="1" value-on-clear="min" />
+        <el-button link :disabled="j === 0" @click="moveLevel(flow, j, -1)">上移</el-button>
+        <el-button link :disabled="j === flow.levels.length - 1" @click="moveLevel(flow, j, 1)">下移</el-button>
         <el-button link type="danger" :disabled="flow.levels.length <= 1" @click="removeLevel(flow, j)">
           删除
         </el-button>
