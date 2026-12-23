@@ -5,6 +5,7 @@
  */
 import { ElMessage } from "element-plus";
 import { onMounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { promptText } from "@/core/dialogs";
@@ -18,10 +19,16 @@ import { orderStatusLabel, repairApi, type WorkOrder } from "../api";
 /** 描述、原因至少几个字（去掉首尾空白），与后端一致 */
 const TEXT_MIN = 2;
 
-/** ---- 列表 ---- */
-const { items, total, page, size, loading, load } = usePagedList((p) =>
-  repairApi.GET("/api/v1/repair/orders/mine", { params: { query: p } }).then((r) => r.data!),
+/** ---- 列表与状态筛选 ---- */
+const route = useRoute();
+const status = ref<WorkOrder["status"]>();
+const statusOptions = Object.entries(orderStatusLabel).map(([value, label]) => ({ value, label }));
+const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
+  repairApi
+    .GET("/api/v1/repair/orders/mine", { params: { query: { status: status.value, ...p } } })
+    .then((r) => r.data!),
 );
+watch(status, reload);
 
 /** ---- 上报故障 ---- */
 const showForm = ref(false);
@@ -151,6 +158,26 @@ async function rejectAcceptance(o: WorkOrder) {
   }
 }
 
+/** 通知点击跳转过来时，按 URL 上的 order_id 打开对应工单详情 */
+async function openFromQuery(raw: unknown) {
+  const id = Number(Array.isArray(raw) ? raw[0] : raw);
+  if (!Number.isInteger(id) || id <= 0) return;
+  try {
+    const { data } = await repairApi.GET("/api/v1/repair/orders/{order_id}", {
+      params: { path: { order_id: id } },
+    });
+    showDetail(data!);
+  } catch (e) {
+    showError(e);
+  }
+}
+
+watch(
+  () => route.query.order_id,
+  (raw) => void openFromQuery(raw),
+  { immediate: true },
+);
+
 async function cancelOrder(o: WorkOrder) {
   const reason = await promptText("请填写取消原因", `取消工单 #${o.id}`, {
     action: "取消工单",
@@ -177,7 +204,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-button type="primary" style="margin-bottom: 12px" @click="openForm">上报故障</el-button>
+  <el-form inline @submit.prevent="reload" style="margin-bottom: 4px">
+    <el-form-item label="状态">
+      <el-select v-model="status" clearable placeholder="全部" style="width: 130px">
+        <el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
+      </el-select>
+    </el-form-item>
+    <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
+    <el-button type="primary" @click="openForm">上报故障</el-button>
+  </el-form>
 
   <PaginatedTable :data="items" :loading="loading" :total="total" v-model:page="page" v-model:size="size">
     <el-table-column label="工单号" prop="id" width="80" />

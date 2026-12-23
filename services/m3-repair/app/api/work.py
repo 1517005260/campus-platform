@@ -12,6 +12,16 @@ from app import schemas as s
 router = APIRouter(prefix="/api/v1/repair", tags=["派单与维修"], responses=ERROR_RESPONSES)
 
 
+@router.get("/workers", summary="维修工列表（派单与筛选）", response_model=list[s.UserBrief])
+async def list_workers(
+    user: CurrentUser = Depends(require_perm("repair:dispatch", "repair:manage")),
+):
+    """拥有 `repair:work` 的启用用户，按 ID 升序。
+
+    错误：502 `UPSTREAM_UNAVAILABLE` / `UPSTREAM_ERROR`（common 不可达或拒绝调用）。"""
+    return await orders.list_workers()
+
+
 @router.get("/orders", summary="工单列表（调度、维修工、管理）", response_model=Page[s.WorkOrder])
 async def list_orders(
     session: SessionDep,

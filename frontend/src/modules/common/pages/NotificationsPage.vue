@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
+import { useAuthStore } from "@/core/auth/store";
 import { fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { useNotificationStore } from "@/core/notifications";
@@ -10,6 +12,8 @@ import { usePagedList } from "@/core/pagedList";
 import { commonApi, type NotificationOut } from "../api";
 
 const store = useNotificationStore();
+const router = useRouter();
+const auth = useAuthStore();
 const onlyUnread = ref(false);
 const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
   commonApi
@@ -38,6 +42,21 @@ async function markAll() {
   }
 }
 
+/** 点击通知：先标为已读；报修工单通知再跳转到对应工单详情 */
+async function onRowClick(n: NotificationOut) {
+  await markRead(n);
+  const target = n.ref;
+  if (!target || target.module !== "m3" || target.type !== "work_order" || typeof target.id !== "number") {
+    return;
+  }
+  const query = { order_id: String(target.id) };
+  if (auth.can("repair:dispatch", "repair:work", "repair:manage")) {
+    await router.push({ path: "/repair/orders", query });
+  } else if (auth.can("repair:report")) {
+    await router.push({ path: "/repair/mine", query });
+  }
+}
+
 watch(onlyUnread, reload);
 onMounted(load);
 </script>
@@ -54,7 +73,7 @@ onMounted(load);
     v-model:page="page"
     v-model:size="size"
     empty-text="暂无通知"
-    @row-click="markRead"
+    @row-click="onRowClick"
   >
     <el-table-column width="70">
       <template #default="{ row }">
