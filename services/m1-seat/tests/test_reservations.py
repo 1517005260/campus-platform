@@ -413,6 +413,8 @@ def test_admin_reservation_list_filters_and_permissions(client, db, as_student, 
     assert [row["id"] for row in ids(room_id=room.id).json()["items"]] == [second.id, first.id]
     assert [row["id"] for row in ids(status="cancelled").json()["items"]] == [second.id]
     assert ids(date_from=DAY.isoformat(), date_to=DAY.isoformat()).json()["total"] == 3
+    assert ids(date_to="9999-12-31").json() == all_rows.json()
+    assert ids(date_from=(DAY + timedelta(days=1)).isoformat(), date_to="9999-12-31").json()["total"] == 0
     assert ids(date_to=(DAY - timedelta(days=1)).isoformat()).json()["total"] == 0
     assert ids(date_from=(DAY + timedelta(days=1)).isoformat()).json()["total"] == 0
 

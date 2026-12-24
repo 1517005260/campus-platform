@@ -145,6 +145,9 @@ async def list_reservations(
         conditions.append(Reservation.room_id == room_id)
     if status is not None:
         conditions.append(Reservation.status == status)
+    # 最大日期没有可表示的次日零点，等效于不限制上界。
+    if date_to == date.max:
+        date_to = None
     if date_from is not None or date_to is not None:
         range_start = at_hour(date_from, 0) if date_from is not None else None
         range_end = at_hour(date_to + timedelta(days=1), 0) if date_to is not None else None
