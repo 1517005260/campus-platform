@@ -65,6 +65,7 @@ chmod 755 "$stage/postgres/init.sh" "$stage/backup.sh"
   while IFS= read -r line; do
     key="${line%%=*}"
     [[ -z "$key" || "$key" == \#* ]] && continue
+    [[ "$key" == DEEPSEEK_* ]] && continue # 仅供本地 DSH 使用
     value="${!key:-}"
     [[ -n "$value" ]] || value="$(env_file_value "$key")" || value=""
     [[ -n "$value" ]] || value="${line#*=}"

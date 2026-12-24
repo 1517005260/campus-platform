@@ -13,6 +13,7 @@ existing="$(gh secret list --env "$ENV_NAME" --json name --jq '.[].name')"
 while IFS= read -r line; do
   key="${line%%=*}"
   [[ -z "$key" || "$key" == \#* ]] && continue
+  [[ "$key" == DEEPSEEK_* ]] && continue # 本地模型配置不生成部署密钥
   if [[ -z "${line#*=}" && "$random_if_empty" != *" $key "* ]]; then
     continue # 外部服务密钥，由对应服务提供
   fi

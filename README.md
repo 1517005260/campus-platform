@@ -194,7 +194,7 @@ common 消费者 → inbox 表按 message_id 去重（与业务写入同一事�
 
 单服务器方案：测试环境使用 `deploy/env/test-single-server.env`（端口 +10000），compose 项目名不同（`campus-test` / `campus-prod`），数据卷互相隔离。
 
-测试网关就绪后，运维人员可在自己的 Windows 电脑上[安装并自检 DSH 校园插件](docs/design/dsh-agent.md#3-windows-桌面版部署)。演示入口通过 SSH 隧道访问测试机的 8000 端口，安装失败不影响服务发布。
+在 Linux/WSL 执行 `scripts/dsh.sh install` 可将固定版本的 DSH 和校园插件安装到仓库根目录的 `dsh/`。模型密钥只放在本地 `.env`，`DEEPSEEK_*` 不随平台部署。参见[对话与自检步骤](docs/design/dsh-agent.md#4-本地开发与其他单用户配置)。Windows 桌面启动器从测试机配置读取网关端口，登录前及转发后均核验测试环境。
 
 ## 8. CI/CD
 
@@ -269,7 +269,7 @@ make fe                    # 前端开发服务器 http://localhost:3000
 | M2/M3 → M1 的服务间调用 | 客户端已实现，`STUB_CLIENTS=false` 时走真实网络调用 |
 | 跨模块集成测试 | 已编写，标记为 xfail，链路实现后去掉标记 |
 | 前端 | core 基础设施完成；每个模块各 1–2 个真实页面（登录、搜索并预约座位、我的预约、我的申请、待审批、上报故障、工单看板、角色权限） |
-| DSH 自然语言代理（附加项） | [桌面版使用与部署](docs/design/dsh-agent.md)，已验证缺参追问和测试网关的 8 个只读操作 |
+| DSH 自然语言代理（附加项） | [桌面版使用与部署](docs/design/dsh-agent.md)，已通过 DSH Web 与 Flash 实测 14 个工具和逐次写入确认 |
 
 各模块接下来要做的事见各自的设计文档末尾"实现顺序"。
 
