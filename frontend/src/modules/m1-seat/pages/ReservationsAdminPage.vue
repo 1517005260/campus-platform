@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 预约情况（运营/管理查看）：按业务日期范围、教室、状态筛选预约记录。 */
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { fmtTime } from "@/core/format";
@@ -28,25 +28,27 @@ const statusOptions = Object.entries(statusLabel).map(([value, label]) => ({ val
 
 const dateFrom = ref<string>();
 const dateTo = ref<string>();
+const invalidRange = computed(() => !!dateFrom.value && !!dateTo.value && dateFrom.value > dateTo.value);
 const roomId = ref<number>();
 const status = ref<ReservationDetail["status"]>();
 const { rooms, load: loadRooms } = useRooms({ is_study_room: true });
 
 const { items, total, page, size, loading, load, reload } = usePagedList(
-  (p) =>
-    seatApi
-      .GET("/api/v1/seat/reservations", {
-        params: {
-          query: {
-            date_from: dateFrom.value || undefined,
-            date_to: dateTo.value || undefined,
-            room_id: roomId.value,
-            status: status.value,
-            ...p,
-          },
+  async (p) => {
+    if (invalidRange.value) return { items: [], total: 0 };
+    const { data } = await seatApi.GET("/api/v1/seat/reservations", {
+      params: {
+        query: {
+          date_from: dateFrom.value || undefined,
+          date_to: dateTo.value || undefined,
+          room_id: roomId.value,
+          status: status.value,
+          ...p,
         },
-      })
-      .then((r) => r.data!),
+      },
+    });
+    return data!;
+  },
   {
     query: {
       date_from: stringQuery(dateFrom),
@@ -66,7 +68,7 @@ onMounted(() => {
 
 <template>
   <el-form inline @submit.prevent="reload">
-    <el-form-item label="日期">
+    <el-form-item label="日期" :error="invalidRange ? '结束日期不能早于开始日期' : ''">
       <el-date-picker v-model="dateFrom" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" />
       <span style="margin: 0 8px">至</span>
       <el-date-picker v-model="dateTo" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" />
@@ -81,7 +83,7 @@ onMounted(() => {
         <el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
     </el-form-item>
-    <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
+    <el-button type="primary" native-type="submit" :loading="loading" :disabled="invalidRange">查询</el-button>
   </el-form>
 
   <PaginatedTable :data="items" :loading="loading" :total="total" v-model:page="page" v-model:size="size">
