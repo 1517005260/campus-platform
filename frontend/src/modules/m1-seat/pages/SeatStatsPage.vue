@@ -5,6 +5,7 @@ import { computed, onMounted, ref } from "vue";
 import { addDays, bizNow } from "@/core/format";
 import { showError } from "@/core/http";
 import { roomLabel, useRooms } from "@/core/rooms";
+import { numberQuery, stringQuery, useUrlQuery } from "@/core/urlQuery";
 
 import { seatApi, type UsageStats } from "../api";
 
@@ -12,6 +13,11 @@ const dateFrom = ref(addDays(bizNow().date, -6));
 const dateTo = ref(bizNow().date);
 const { rooms, load: loadRooms, nameOf } = useRooms({ is_study_room: true });
 const roomId = ref<number>();
+useUrlQuery({
+  date_from: stringQuery(dateFrom),
+  date_to: stringQuery(dateTo),
+  room_id: numberQuery(roomId),
+});
 const stats = ref<UsageStats | null>(null);
 const loading = ref(false);
 

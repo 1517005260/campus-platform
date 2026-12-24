@@ -58,6 +58,13 @@ onMounted(load);
     <el-table-column label="开始">
       <template #default="{ row }">{{ fmtTime(row.start_at) }}</template>
     </el-table-column>
+    <el-table-column label="结束">
+      <template #default="{ row }">{{ fmtTime(row.end_at) }}</template>
+    </el-table-column>
+    <el-table-column label="人数" prop="attendees" width="70" />
+    <el-table-column label="当前级别" width="90">
+      <template #default="{ row }">{{ row.current_level }} / {{ row.total_levels }}</template>
+    </el-table-column>
     <el-table-column label="用途" prop="purpose" show-overflow-tooltip />
     <el-table-column label="影响预约" width="90">
       <template #default="{ row }">

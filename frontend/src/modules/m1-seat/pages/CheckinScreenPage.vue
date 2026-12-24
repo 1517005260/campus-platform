@@ -6,13 +6,14 @@
 import QRCode from "qrcode";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
-import { fmtTime } from "@/core/format";
-import { showError } from "@/core/http";
-import { roomLabel, useRooms } from "@/core/rooms";
+import { addDays, bizHourIso, bizNow, fmtTime } from "@/core/format";
+import { ApiError, showError } from "@/core/http";
+import { fetchAllRooms, roomLabel, type Room } from "@/core/rooms";
 
 import { seatApi, type CheckinCode } from "../api";
 
-const { rooms, load: loadRooms, nameOf } = useRooms({ is_study_room: true });
+const rooms = ref<Room[]>([]);
+const selectedRoom = computed(() => rooms.value.find((room) => room.id === roomId.value));
 const roomId = ref<number>();
 const code = ref<CheckinCode | null>(null);
 const qrImage = ref("");
@@ -27,30 +28,62 @@ const loadedAt = ref("");
 const REFRESH_MS = 60_000;
 let timer: number | undefined;
 
+let requestId = 0;
+const failure = ref("");
+
 async function loadCode() {
-  if (roomId.value === undefined) return;
+  const id = ++requestId;
+  window.clearTimeout(timer);
+  const today = bizNow().date;
+  const midnight = Date.parse(bizHourIso(addDays(today, 1), 0));
+  timer = window.setTimeout(loadCode, Math.min(REFRESH_MS, midnight - Date.now()));
   loading.value = true;
+  failure.value = "";
+  if (code.value?.room_id !== roomId.value || code.value?.valid_date !== today) clearCode();
   try {
+    if (!rooms.value.length) {
+      const list = await fetchAllRooms({ is_study_room: true });
+      if (id !== requestId) return;
+      rooms.value = list;
+      roomId.value = list[0]?.id;
+    }
+    const room = roomId.value;
+    if (room === undefined) return;
     const { data } = await seatApi.GET("/api/v1/seat/rooms/{room_id}/checkin-code", {
-      params: { path: { room_id: roomId.value } },
+      params: { path: { room_id: room } },
     });
+    if (id !== requestId) return;
+    const image = await QRCode.toDataURL(data!.qr_payload, { width: 240, margin: 1 });
+    if (id !== requestId) return;
+    if (data!.room_id !== room || data!.valid_date !== bizNow().date) {
+      clearCode();
+      failure.value = "签到码与当前教室或日期不符，请刷新重试";
+      return;
+    }
     code.value = data!;
-    qrImage.value = await QRCode.toDataURL(data!.qr_payload, { width: 240, margin: 1 });
+    qrImage.value = image;
     loadedAt.value = fmtTime(new Date());
   } catch (e) {
-    showError(e);
+    if (id !== requestId) return;
+    clearCode();
+    failure.value = "签到码加载失败，请检查网络后点击刷新重试";
+    if (e instanceof ApiError) showError(e);
   } finally {
-    loading.value = false;
+    if (id === requestId) loading.value = false;
   }
 }
 
-onMounted(async () => {
-  await loadRooms();
-  roomId.value = rooms.value[0]?.id;
-  await loadCode();
-  timer = window.setInterval(() => void loadCode(), REFRESH_MS);
+function clearCode() {
+  code.value = null;
+  qrImage.value = "";
+  loadedAt.value = "";
+}
+
+onMounted(loadCode);
+onBeforeUnmount(() => {
+  requestId++;
+  window.clearTimeout(timer);
 });
-onBeforeUnmount(() => window.clearInterval(timer));
 </script>
 
 <template>
@@ -64,9 +97,10 @@ onBeforeUnmount(() => window.clearInterval(timer));
       <el-button type="primary" native-type="submit" :loading="loading">刷新</el-button>
     </el-form>
 
-    <el-empty v-if="!code && !loading" description="选择自习室后显示签到码" />
+    <el-alert v-if="failure" :title="failure" type="error" :closable="false" />
+    <el-empty v-else-if="!code && !loading" description="暂无可用自习室" />
     <div v-else class="screen" v-loading="loading">
-      <div class="room">{{ roomId !== undefined ? nameOf(roomId) : "" }}</div>
+      <div class="room">{{ selectedRoom?.name }}</div>
       <div v-if="code" class="label">{{ windowHint }}</div>
       <img v-if="qrImage" :src="qrImage" alt="签到二维码" class="qr" />
       <div class="code">{{ code?.code }}</div>

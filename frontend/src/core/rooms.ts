@@ -103,7 +103,8 @@ export function bookableHours(
   date: string,
   now = bizNow(),
 ): { open: number; close: number } | null {
-  const hours = openHours?.length ? openHoursOn(openHours, date) : DEFAULT_OPEN_HOURS;
+  // 没选教室时使用默认范围。选中的教室若没有任何开放记录，则全天关闭。
+  const hours = openHours === undefined ? DEFAULT_OPEN_HOURS : openHoursOn(openHours, date);
   if (!hours) return null;
   const open = date === now.date ? Math.max(hours.open, now.hour + 1) : hours.open;
   return open < hours.close ? { open, close: hours.close } : null;

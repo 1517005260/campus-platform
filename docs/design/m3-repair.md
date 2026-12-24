@@ -62,6 +62,7 @@ stateDiagram-v2
 | `POST /api/v1/repair/orders/{id}/accept (rating 1-5, comment?) -> WorkOrder` \| `repair:report` 或 `repair:manage` | 通知维修工 |
 | `POST /api/v1/repair/orders/{id}/reject-acceptance (reason) -> WorkOrder` \| `repair:report` | 通知维修工 |
 | `GET /api/v1/repair/orders (status?, room_id?, assignee_id?, escalated?, page, size) -> Page[WorkOrder]` \| `repair:dispatch` / `repair:work` / `repair:manage` | 维修工只看到自己的 |
+| `GET /api/v1/repair/workers () -> [UserBrief]` \| `repair:dispatch` / `repair:manage` | 拥有 `repair:work` 的启用用户，派单与看板筛选用（经 common 内部接口查询） |
 | `POST /api/v1/repair/orders/{id}/dispatch (assignee_id, deadline_at, blocks_room) -> WorkOrder` \| `repair:dispatch` | 通知维修工 |
 | `POST /api/v1/repair/orders/{id}/start () -> WorkOrder` \| `repair:work` | 通知报修人 |
 | `POST /api/v1/repair/orders/{id}/complete (note, photos?) -> WorkOrder` \| `repair:work` | 通知报修人验收 |

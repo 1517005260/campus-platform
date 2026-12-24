@@ -13,10 +13,19 @@ import { confirmAction, promptText } from "@/core/dialogs";
 import { bizNow, fmtTime } from "@/core/format";
 import { showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
+import { queryField, stringQuery } from "@/core/urlQuery";
 
 import { seatApi, type ReservationDetail, type SeatSettings } from "../api";
 
 const tab = ref<"reservations" | "violations">("reservations");
+const tabQuery = queryField<"reservations" | "violations">(
+  () => tab.value,
+  (value) => {
+    if (value === "reservations" || value === "violations") tab.value = value;
+  },
+  (raw) => (raw === "violations" ? "violations" : "reservations"),
+  (value) => value,
+);
 
 const statusLabel: Record<string, string> = {
   booked: "已预约",
@@ -60,10 +69,12 @@ function canCheckIn(r: ReservationDetail) {
 
 /** ---- 预约记录 ---- */
 const statusFilter = ref<ReservationDetail["status"]>();
-const { items, total, page, size, loading, load, reload } = usePagedList((p) =>
-  seatApi
-    .GET("/api/v1/seat/reservations/mine", { params: { query: { status: statusFilter.value || undefined, ...p } } })
-    .then((r) => r.data!),
+const { items, total, page, size, loading, load, reload } = usePagedList(
+  (p) =>
+    seatApi
+      .GET("/api/v1/seat/reservations/mine", { params: { query: { status: statusFilter.value || undefined, ...p } } })
+      .then((r) => r.data!),
+  { query: { status: stringQuery(statusFilter), tab: tabQuery } },
 );
 watch(statusFilter, reload);
 
@@ -127,13 +138,17 @@ const {
   size: violationsSize,
   loading: violationsLoading,
   load: loadViolations,
-} = usePagedList((p) => seatApi.GET("/api/v1/seat/violations/mine", { params: { query: p } }).then((r) => r.data!));
+} = usePagedList((p) => seatApi.GET("/api/v1/seat/violations/mine", { params: { query: p } }).then((r) => r.data!), {
+  pageKey: "violations_page",
+  sizeKey: "violations_size",
+});
 watch(tab, (t) => {
   if (t === "violations" && violations.value.length === 0) void loadViolations();
 });
 
 onMounted(async () => {
   void load();
+  if (tab.value === "violations") void loadViolations();
   try {
     const { data } = await seatApi.GET("/api/v1/seat/settings");
     settings.value = data!;
@@ -185,10 +200,17 @@ onMounted(async () => {
         v-model:size="violationsSize"
       >
         <el-table-column label="编号" prop="id" width="80" />
-        <el-table-column label="关联预约号" prop="reservation_id" />
-        <el-table-column label="记录时间">
+        <el-table-column label="自习室">
+          <template #default="{ row }">{{ row.room.building }} {{ row.room.name }}</template>
+        </el-table-column>
+        <el-table-column label="座位" prop="seat.code" width="90" />
+        <el-table-column label="预约时段">
+          <template #default="{ row }"> {{ fmtTime(row.start_at) }} 至 {{ fmtTime(row.end_at) }} </template>
+        </el-table-column>
+        <el-table-column label="记录时间" width="180">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
+        <el-table-column label="关联预约号" prop="reservation_id" width="100" />
       </PaginatedTable>
     </el-tab-pane>
   </el-tabs>

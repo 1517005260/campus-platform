@@ -39,6 +39,12 @@ const auth: Middleware = {
     if (token) request.headers.set("Authorization", `Bearer ${token}`);
     return request;
   },
+  // fetch 在断网时没有 HTTP 响应，仍需让页面走统一的错误提示流程。
+  onError({ error }) {
+    if (error instanceof TypeError) {
+      return new ApiError(0, { code: "NETWORK_ERROR", message: "网络连接失败，请检查网络后重试" });
+    }
+  },
   async onResponse({ response }) {
     if (response.ok) return response;
     let body: ErrorBody;

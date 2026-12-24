@@ -380,5 +380,49 @@ def test_my_violations_returns_only_current_user(client, db, as_student):
     response = client.get("/api/v1/seat/violations/mine", headers=as_student)
 
     assert response.status_code == 200
-    assert response.json()["total"] == 1
-    assert response.json()["items"][0]["reservation_id"] == own.id
+    payload = response.json()
+    assert payload["total"] == 1
+    item = payload["items"][0]
+    assert item["reservation_id"] == own.id
+    assert item["room"]["name"] == room.name
+    assert item["room"]["building"] == room.building
+    assert item["seat"]["id"] == seats[0].id
+    assert item["seat"]["code"] == seats[0].code
+    assert item["start_at"] and item["end_at"]
+
+
+def test_admin_reservation_list_filters_and_permissions(client, db, as_student, as_stats):
+    room, seats = _room(db, seats=2)
+    other_room, (other_seat,) = _room(db, name="H3102")
+    first = _reserve(db, room, seats[0], start_hour=8, end_hour=9)
+    second = _reserve(db, room, seats[1], start_hour=10, end_hour=11, status="cancelled")
+    third = _reserve(db, other_room, other_seat, start_hour=14, end_hour=15, user_id=2002)
+
+    assert client.get("/api/v1/seat/reservations", headers=as_student).status_code == 403
+
+    def ids(**query):
+        resp = client.get("/api/v1/seat/reservations", params=query, headers=as_stats)
+        assert resp.status_code == 200, resp.text
+        return resp
+
+    all_rows = ids()
+    assert all_rows.json()["total"] == 3
+    assert [row["id"] for row in all_rows.json()["items"]] == [third.id, second.id, first.id]
+    assert all_rows.json()["items"][0]["room"]["name"] == "H3102"
+
+    assert [row["id"] for row in ids(room_id=room.id).json()["items"]] == [second.id, first.id]
+    assert [row["id"] for row in ids(status="cancelled").json()["items"]] == [second.id]
+    assert ids(date_from=DAY.isoformat(), date_to=DAY.isoformat()).json()["total"] == 3
+    assert ids(date_to="9999-12-31").json() == all_rows.json()
+    assert ids(date_from=(DAY + timedelta(days=1)).isoformat(), date_to="9999-12-31").json()["total"] == 0
+    assert ids(date_to=(DAY - timedelta(days=1)).isoformat()).json()["total"] == 0
+    assert ids(date_from=(DAY + timedelta(days=1)).isoformat()).json()["total"] == 0
+
+    invalid = client.get(
+        "/api/v1/seat/reservations",
+        params={"date_from": DAY.isoformat(), "date_to": (DAY - timedelta(days=1)).isoformat()},
+        headers=as_stats,
+    )
+    assert (invalid.status_code, invalid.json()["code"]) == (400, "INVALID_DATE_RANGE")
+    missing = client.get("/api/v1/seat/reservations", params={"room_id": 999999}, headers=as_stats)
+    assert (missing.status_code, missing.json()["code"]) == (404, "NOT_FOUND")

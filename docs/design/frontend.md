@@ -18,7 +18,8 @@ src/
 │   ├── commonApi.ts       common 服务的唯一客户端（登录、通知铃铛与 common 模块页面共用）
 │   ├── seatApi.ts         M1 服务的唯一客户端（m1-seat 模块与 M2/M3 选教室共用）
 │   ├── rooms.ts           教室下拉与名称（useRooms，逐页取完）、教室详情缓存与座位编号（fetchRoomDetail / seatCode）、某天可选整点（bookableHours）
-│   ├── pagedList.ts       分页列表状态 usePagedList（筛选变化 reload 回第 1 页），配合 PaginatedTable
+│   ├── pagedList.ts       分页列表状态 usePagedList（筛选变化 reload 回第 1 页），配合 PaginatedTable；默认把 page/size 与筛选同步到 URL
+│   ├── urlQuery.ts        useUrlQuery 与 stringQuery / numberQuery / booleanQuery / queryField：筛选条件与页码同步到 URL，刷新/前进后退不丢失，保留其他 query 参数
 │   ├── dialogs.ts         confirmAction / promptText：确认框、输入框，取消返回 false / null；action 选项让按钮写明动作（如"取消预约 / 返回"）
 │   ├── format.ts          时间按业务时区（Asia/Shanghai）显示与提交：fmtTime、bizIso、bizNow、bizWallTime 等
 │   ├── auth/              登录页、pinia store（token、用户、can(perm)）
@@ -79,7 +80,7 @@ const { data } = await seatApi.GET("/api/v1/seat/seats/search", { params: { quer
 | 模块 | 已有 | 后续（负责人） |
 |---|---|---|
 | core | 登录、布局、首页、整点时段组件、顶栏站内通知铃铛（未读数，`core/notifications.ts`）、分页表格组件（`PaginatedTable`） | |
-| m1-seat | 搜索座位并预约、我的预约（取消、签到、一键复订、违约记录）、自习室可用性格子图、教室与座位管理（含状态历史）、签到屏（签到码与二维码）、运营统计、系统参数 | |
-| m2-room | 我的申请（含资格提示、撤回审批中申请、取消已通过且未开始的申请）、提交申请表单、申请详情与审批记录、待我审批（含审批意见）、审批流与申请参数配置 | |
+| m1-seat | 搜索座位并预约（按楼宇、教室、插座、时段筛选）、我的预约（取消、签到、一键复订、违约记录含教室与时段）、自习室可用性格子图、教室与座位管理（含状态历史）、签到屏（签到码与二维码）、运营统计、预约情况（管理端列表，按日期/教室/状态筛选）、座位状态历史入口、系统参数 | |
+| m2-room | 我的申请（含资格提示、状态筛选、撤回审批中申请、取消已通过且未开始的申请）、提交申请表单、申请详情与审批记录、待我审批（含审批意见、结束时间、人数、当前级别）、审批流与申请参数配置（支持调整审批级顺序） | |
 | m3-repair | 上报故障、我的报修（验收评价、不通过、取消）、工单看板（派单、开始/完工）、工单详情时间线、报修配置 | |
 | common | 用户管理（查询、新建、编辑、停用/启用、设置角色）、角色与权限（新建、编辑权限、删除自定义角色）、院系（新建、改名）、操作审计（筛选查询）、我的通知（已读、全部已读） | |
