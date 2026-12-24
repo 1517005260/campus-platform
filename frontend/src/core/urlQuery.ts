@@ -18,7 +18,7 @@ export interface QueryField {
 export function queryField<T>(
   get: () => T,
   set: (value: T) => void,
-  parse: (raw: string) => T,
+  parse: (raw: string) => T | undefined,
   format: (value: T) => string | undefined,
 ): QueryField {
   return {
@@ -83,13 +83,31 @@ export function useUrlQuery(fields: Record<string, QueryField>): void {
 
   // 记录默认值，URL 参数被移除（如浏览器后退）时用于还原
   const defaults: Record<string, unknown> = {};
-  for (const [key, field] of Object.entries(fields)) {
-    defaults[key] = field.get();
-    const raw = firstValue(route.query[key]);
-    if (raw === undefined) continue;
-    const parsed = field.parse(raw);
-    if (parsed !== undefined) field.set(parsed);
-  }
+  for (const [key, field] of Object.entries(fields)) defaults[key] = field.get();
+
+  // 路由 query 变化（前进/后退、外部导航）-> 还原字段。
+  // 非法参数即使解析后等于当前默认值，也需从地址栏移除。
+  const path = route.path;
+  watch(
+    () => route.query,
+    (query) => {
+      if (route.path !== path) return;
+      const cleaned = { ...query };
+      let invalid = false;
+      for (const [key, field] of Object.entries(fields)) {
+        const raw = firstValue(query[key]);
+        const parsed = raw === undefined ? undefined : field.parse(raw);
+        if (key in query && parsed === undefined) {
+          delete cleaned[key];
+          invalid = true;
+        }
+        const next = parsed === undefined ? defaults[key] : parsed;
+        if (!Object.is(field.get(), next)) field.set(next);
+      }
+      if (invalid) void router.replace({ path, query: cleaned, hash: route.hash });
+    },
+    { immediate: true },
+  );
 
   // 字段变化 -> 写回 URL（合并其余 query，保留如 order_id 等导航参数）
   watch(
@@ -113,20 +131,6 @@ export function useUrlQuery(fields: Record<string, QueryField>): void {
         }
       }
       if (changed) void router.replace({ path: route.path, query, hash: route.hash });
-    },
-  );
-
-  // 路由 query 变化（前进/后退、外部导航）-> 还原字段
-  watch(
-    () => Object.keys(fields).map((key) => firstValue(route.query[key])),
-    (raws) => {
-      let index = 0;
-      for (const [key, field] of Object.entries(fields)) {
-        const raw = raws[index++];
-        const parsed = raw === undefined ? undefined : field.parse(raw);
-        const next = parsed === undefined ? defaults[key] : parsed;
-        if (!Object.is(field.get(), next)) field.set(next);
-      }
     },
   );
 }
