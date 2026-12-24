@@ -176,6 +176,24 @@ def _seat_ids(response) -> set[int]:
     return {item["seat"]["id"] for item in response.json()["items"]}
 
 
+@pytest.mark.parametrize("status", ["booked", "checked_in"])
+def test_search_excludes_user_conflicts_across_rooms(client, db, status):
+    room, (seat,) = _room(db, name="H3101")
+    other, (available,) = _room(db, name="H3102")
+    reservation = _reserve(db, room, seat, 10, 12, status=status)
+    headers = user_headers(settings, user_id=reservation.user_id, perms=["seat:reserve"])
+
+    conflict = _search(client, headers, 11, 13, room_id=other.id)
+    assert _seat_ids(conflict) == set()
+    assert conflict.json()["total"] == 0
+    assert _seat_ids(_search(client, headers, 9, 10)) == {seat.id, available.id}
+    assert _seat_ids(_search(client, headers, 12, 13)) == {seat.id, available.id}
+
+    reservation.status = "cancelled"
+    db.commit()
+    assert _seat_ids(_search(client, headers, 11, 13)) == {seat.id, available.id}
+
+
 def test_search_rejects_reversed_hours(client, db, as_student):
     response = _search(client, as_student, 12, 10)
     assert response.status_code == 422

@@ -104,6 +104,13 @@ def open_during(weekday: int, start_hour, end_hour) -> ColumnElement[bool]:
     )
 
 
+# 并发下由排除约束兜底拒绝的冲突，与预检查返回同样的错误码
+OVERLAP_ERRORS = {
+    "no_seat_overlap": (409, "SEAT_NOT_AVAILABLE", "该座位在所选时段已被预约"),
+    "no_user_overlap": (409, "USER_TIME_CONFLICT", "你在该时段已有预约"),
+}
+
+
 @dataclass(frozen=True)
 class SeatRule:
     holds: ColumnElement[bool]  # 在含 Seat、Room 的查询中求值
@@ -134,9 +141,11 @@ def seat_rules(user: CurrentUser, slot: s.HourRange, start_at: datetime, end_at:
         ),
         SeatRule(
             ~active_reservations(start_at, end_at).where(Reservation.seat_id == Seat.id).exists(),
-            409,
-            "SEAT_NOT_AVAILABLE",
-            "该座位在所选时段已被预约",
+            *OVERLAP_ERRORS["no_seat_overlap"],
+        ),
+        SeatRule(
+            ~active_reservations(start_at, end_at).where(Reservation.user_id == user.id).exists(),
+            *OVERLAP_ERRORS["no_user_overlap"],
         ),
     ]
 

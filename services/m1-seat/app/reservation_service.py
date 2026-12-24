@@ -15,7 +15,7 @@ from app import schemas as s
 from app.models import Reservation, Room, Seat, SeatStatusLog, Violation
 from app.rules import aload_rules
 from app.shared import (
-    active_reservations,
+    OVERLAP_ERRORS,
     check_slot,
     has_started,
     lock_room,
@@ -24,12 +24,6 @@ from app.shared import (
     release_reservation,
     seat_rules,
 )
-
-# 并发下由排除约束兜底拒绝的冲突，与预检查返回同样的错误码
-OVERLAP_ERRORS = {
-    "no_seat_overlap": (409, "SEAT_NOT_AVAILABLE", "该座位在所选时段已被预约"),
-    "no_user_overlap": (409, "USER_TIME_CONFLICT", "你在该时段已有预约"),
-}
 
 
 async def create_reservation(
@@ -58,14 +52,6 @@ async def create_reservation(
             for rule, holds in zip(rules, results, strict=True):
                 if not holds:
                     raise rule.error()
-            user_conflict = await session.scalar(
-                active_reservations(start_at, end_at)
-                .where(Reservation.user_id == user.id)
-                .with_only_columns(Reservation.id)
-                .limit(1)
-            )
-            if user_conflict is not None:
-                raise AppError(*OVERLAP_ERRORS["no_user_overlap"])
 
             reservation = Reservation(
                 user_id=user.id,
