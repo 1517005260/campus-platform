@@ -5,23 +5,22 @@
  */
 import { ElMessage } from "element-plus";
 import { onMounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { promptText } from "@/core/dialogs";
-import { showError } from "@/core/http";
+import { ApiError, showError } from "@/core/http";
 import { usePagedList } from "@/core/pagedList";
 import { fetchRoomDetail, roomLabel, seatCode, useRooms, type Seat } from "@/core/rooms";
 import { stringQuery } from "@/core/urlQuery";
 
 import OrderDetailDialog from "./OrderDetailDialog.vue";
+import { useOrderDetail } from "./useOrderDetail";
 import { orderStatusLabel, repairApi, type WorkOrder } from "../api";
 
 /** 描述、原因至少几个字（去掉首尾空白），与后端一致 */
 const TEXT_MIN = 2;
 
 /** ---- 列表与状态筛选 ---- */
-const route = useRoute();
 const status = ref<WorkOrder["status"]>();
 const statusOptions = Object.entries(orderStatusLabel).map(([value, label]) => ({ value, label }));
 const { items, total, page, size, loading, load, reload } = usePagedList(
@@ -47,15 +46,35 @@ const form = reactive({
   photos: "",
 });
 
-async function openForm() {
+const loadingCategories = ref(false);
+let categoryRequest = 0;
+let categoriesInitialized = false;
+
+function openForm() {
   showForm.value = true;
-  if (categories.value.length > 0) return;
+  void refreshCategories();
+}
+
+async function refreshCategories() {
+  const request = ++categoryRequest;
+  loadingCategories.value = true;
+  categories.value = [];
   try {
     const { data } = await repairApi.GET("/api/v1/repair/settings");
+    if (request !== categoryRequest) return;
     categories.value = data!.categories;
-    if (form.category === "" && categories.value.length > 0) form.category = categories.value[0]!;
+    // 仅首次加载默认选中第一项，原分类失效后必须由报修人重新选择。
+    if (!categoriesInitialized && categories.value.length) {
+      form.category = categories.value[0]!;
+      categoriesInitialized = true;
+    } else if (form.category && !categories.value.includes(form.category)) {
+      form.category = "";
+      ElMessage.warning("原报修分类已失效，请重新选择");
+    }
   } catch (e) {
-    showError(e);
+    if (request === categoryRequest) showError(e);
+  } finally {
+    if (request === categoryRequest) loadingCategories.value = false;
   }
 }
 
@@ -75,7 +94,7 @@ watch(
 );
 
 async function submit() {
-  if (!form.room_id || !form.category || form.description.trim().length < TEXT_MIN) {
+  if (!form.room_id || !categories.value.includes(form.category) || form.description.trim().length < TEXT_MIN) {
     ElMessage.warning(`请填写教室、分类和描述（至少 ${TEXT_MIN} 个字）`);
     return;
   }
@@ -100,20 +119,20 @@ async function submit() {
     form.seat_id = undefined;
     await load();
   } catch (e) {
-    showError(e);
+    if (e instanceof ApiError && e.code === "UNKNOWN_CATEGORY") {
+      form.category = "";
+      ElMessage.warning("原报修分类已失效，请重新选择");
+      await refreshCategories();
+    } else {
+      showError(e);
+    }
   } finally {
     submitting.value = false;
   }
 }
 
 /** ---- 详情 / 验收 / 取消 ---- */
-const detailVisible = ref(false);
-const detailOrder = ref<WorkOrder | null>(null);
-
-function showDetail(o: WorkOrder) {
-  detailOrder.value = o;
-  detailVisible.value = true;
-}
+const { detailVisible, detailOrder, showDetail, setVisible } = useOrderDetail();
 
 const accepting = ref<WorkOrder | null>(null);
 const acceptForm = reactive({ rating: 5, comment: "" });
@@ -160,26 +179,6 @@ async function rejectAcceptance(o: WorkOrder) {
     showError(e);
   }
 }
-
-/** 通知点击跳转过来时，按 URL 上的 order_id 打开对应工单详情 */
-async function openFromQuery(raw: unknown) {
-  const id = Number(Array.isArray(raw) ? raw[0] : raw);
-  if (!Number.isInteger(id) || id <= 0) return;
-  try {
-    const { data } = await repairApi.GET("/api/v1/repair/orders/{order_id}", {
-      params: { path: { order_id: id } },
-    });
-    showDetail(data!);
-  } catch (e) {
-    showError(e);
-  }
-}
-
-watch(
-  () => route.query.order_id,
-  (raw) => void openFromQuery(raw),
-  { immediate: true },
-);
 
 async function cancelOrder(o: WorkOrder) {
   const reason = await promptText("请填写取消原因", `取消工单 #${o.id}`, {
@@ -270,7 +269,12 @@ onMounted(() => {
         </el-select>
       </el-form-item>
       <el-form-item label="分类" required>
-        <el-select v-model="form.category" style="width: 160px">
+        <el-select
+          v-model="form.category"
+          :loading="loadingCategories"
+          :disabled="loadingCategories || submitting"
+          style="width: 160px"
+        >
           <el-option v-for="c in categories" :key="c" :label="c" :value="c" />
         </el-select>
       </el-form-item>
@@ -290,7 +294,13 @@ onMounted(() => {
     </el-form>
     <template #footer>
       <el-button @click="showForm = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="submit">提交</el-button>
+      <el-button
+        type="primary"
+        :loading="submitting"
+        :disabled="loadingCategories || !categories.length"
+        @click="submit"
+        >提交</el-button
+      >
     </template>
   </el-dialog>
 
@@ -315,7 +325,8 @@ onMounted(() => {
   </el-dialog>
 
   <OrderDetailDialog
-    v-model="detailVisible"
+    :model-value="detailVisible"
+    @update:model-value="setVisible"
     :order="detailOrder"
     :room-name="detailOrder ? nameOf(detailOrder.room_id) : ''"
   />

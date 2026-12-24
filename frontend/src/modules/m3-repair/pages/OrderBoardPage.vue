@@ -5,7 +5,6 @@
  */
 import { ElMessage } from "element-plus";
 import { onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
 
 import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { confirmAction } from "@/core/dialogs";
@@ -17,10 +16,10 @@ import { booleanQuery, numberQuery, stringQuery } from "@/core/urlQuery";
 import { useAuthStore } from "@/core/auth/store";
 
 import OrderDetailDialog from "./OrderDetailDialog.vue";
+import { useOrderDetail } from "./useOrderDetail";
 import { orderStatusLabel, repairApi, type RepairSettings, type UserBrief, type WorkOrder } from "../api";
 
 const auth = useAuthStore();
-const route = useRoute();
 const { rooms, load: loadRooms, nameOf } = useRooms();
 
 /** ---- 列表与筛选 ---- */
@@ -234,33 +233,7 @@ async function adminAccept() {
 }
 
 /** ---- 详情与通知跳转 ---- */
-const detailVisible = ref(false);
-const detailOrder = ref<WorkOrder | null>(null);
-
-function showDetail(o: WorkOrder) {
-  detailOrder.value = o;
-  detailVisible.value = true;
-}
-
-/** 通知点击跳转过来时，按 URL 上的 order_id 打开对应工单详情 */
-async function openFromQuery(raw: unknown) {
-  const id = Number(Array.isArray(raw) ? raw[0] : raw);
-  if (!Number.isInteger(id) || id <= 0) return;
-  try {
-    const { data } = await repairApi.GET("/api/v1/repair/orders/{order_id}", {
-      params: { path: { order_id: id } },
-    });
-    showDetail(data!);
-  } catch (e) {
-    showError(e);
-  }
-}
-
-watch(
-  () => route.query.order_id,
-  (raw) => void openFromQuery(raw),
-  { immediate: true },
-);
+const { detailVisible, detailOrder, showDetail, setVisible } = useOrderDetail();
 
 onMounted(() => {
   void load();
@@ -437,7 +410,8 @@ onUnmounted(() => clearInterval(clock));
   </el-dialog>
 
   <OrderDetailDialog
-    v-model="detailVisible"
+    :model-value="detailVisible"
+    @update:model-value="setVisible"
     :order="detailOrder"
     :room-name="detailOrder ? nameOf(detailOrder.room_id) : ''"
   />
