@@ -5,6 +5,7 @@
 **/.coverage
 **/mutants
 .git
+dsh
 docs
 contracts
 frontend/node_modules

@@ -33,6 +33,7 @@ playwright-report/
 test-results/
 
 # 本地密钥与环境配置；保留默认值清单及 deploy/env/ 中的非敏感配置
+/dsh/
 .env
 .env.*
 !.env.example
