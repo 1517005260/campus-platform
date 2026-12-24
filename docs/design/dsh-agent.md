@@ -1,13 +1,13 @@
 # DSH 校园资源插件（EXT-01）
 
-负责人为 `haotian-ying`。[插件源码](../../plugins/dsh-campus)对应[阶段 3 的附加项](../process.md)，独立于主线发布。当前在 Windows 版 DeepSeek Harness `0.3.0-rc.4` 使用，接入测试网关。
+负责人为 `haotian-ying`。[插件源码](../../plugins/dsh-campus)对应[阶段 3 的附加项](../process.md)，独立于主线发布。项目固定使用 DeepSeek Harness `0.3.0-rc.4`，支持 [Linux/WSL 项目内安装](#4-本地开发与其他单用户配置) 和 Windows 桌面版。
 
 **已安装的电脑**上，先从系统托盘退出正在运行的 DSH，再双击桌面的 **Campus - DeepSeek Harness**。看到“校园测试网关连接成功”后保留终端窗口，在 DSH 中开始对话。使用原快捷方式仍可打开原来的 DSH，校园演示账号只由专用入口登录。
 
 ### 两句话演示
 
 1. “我要预约一间教室。” 预期先问日期、起止时间、区域或教室、用途和人数。此时没有申请记录产生。可以取消追问。
-2. “请用 `campus_rooms` 查一下系统里共有多少间教室，只查询，不提交申请。” 预期调用 `GET /api/v1/seat/rooms`，按返回的 `total` 回答。联调时为 3，实际数量随测试数据变化。
+2. “请用 `campus_rooms` 查一下系统里共有多少间教室，只查询，不提交申请。” 预期调用 `GET /api/v1/seat/rooms`，按返回的 `total` 回答。本地联调时为 11，实际数量随测试数据变化。
 
 ## 1. 能做什么
 
@@ -70,7 +70,7 @@ flowchart TD
 ### 首次安装与更新
 
 1. 已安装 Node.js 22 或以上版本、npm、Windows OpenSSH 和 DSH `0.3.0-rc.4`。先打开过一次桌面版以初始化 `desktop` 配置，再从托盘退出。对话演示沿用原有模型配置。
-2. 按 [ADR-011](../adr/011-部署与运维基线.md) 独立核对测试机指纹。准备对应的 ED25519 主机公钥记录和可免交互登录 `deploy` 的专用密钥。该用户需要能读取测试机 `/opt/campus/test/.env` 中的 `DEMO_PASSWORD`，并允许转发到 `127.0.0.1:8000`。不要把部署私钥分发给普通用户。
+2. 按 [ADR-011](../adr/011-部署与运维基线.md) 独立核对测试机指纹。准备对应的 ED25519 主机公钥记录和可免交互登录 `deploy` 的专用密钥。该用户需要能读取测试机 `/opt/campus/test/.env` 中的测试配置和 `DEMO_PASSWORD`，并允许转发到测试网关的回环端口。不要把部署私钥分发给普通用户。
 3. 在仓库根目录打开 PowerShell，替换下方示例路径和地址。主机公钥文件默认使用私钥路径加 `.known_hosts`，也可用 `-KnownHostsFile` 指定。
 
 ```powershell
@@ -86,7 +86,7 @@ $key = Join-Path $HOME '.ssh\campus-test'
 
 ### 连接与退出
 
-[启动器](../../plugins/dsh-campus/desktop/launch.mjs)用固定主机记录校验 SSH，在本机回环地址随机分配端口。测试机通过本机网关 `POST /api/v1/auth/login` 登录 `student`，只把用户 JWT 经 SSH 返回启动器。密码留在测试机，`launch.json` 仅保存地址和路径。
+[启动器](../../plugins/dsh-campus/desktop/launch.mjs)用固定主机记录校验 SSH，在本机回环地址随机分配端口。启动器读取测试机 `/opt/campus/test/.env` 的 `GATEWAY_PORT`（通常为 8000，单机双环境为 18000）。配置必须声明 `DEPLOY_ENV=test`。发送密码前会再次校验端口并请求 `/ops/common/version`，隧道建立后再由客户端复核。任一处未返回 `env=test` 即停止。测试机通过本机网关 `POST /api/v1/auth/login` 登录 `student`，只把用户 JWT 经 SSH 返回启动器。密码留在测试机，`launch.json` 仅保存地址和路径。
 
 启动器将隧道地址和随机命名管道路径传给 DSH。每次工具调用从管道读取 JWT，启动器不写明文令牌文件。**同一进程中的会话和插件共享演示身份**，只在本人控制的电脑上加载可信插件。关闭聊天窗口可能仍驻留托盘，完全退出 DSH 后启动器才关闭管道和隧道。已签发的令牌到期时间由服务端决定，默认 480 分钟。
 
@@ -113,9 +113,31 @@ node "$HOME\.campus\dsh-campus\launch.mjs" --check
 
 ## 4. 本地开发与其他单用户配置
 
+### 项目内安装与运行
+
+在 Linux/WSL 下准备 Bash、Node.js/npm。脚本将 Node.js 24.22.3、pnpm 10.28.2 和 DSH 安装在 `dsh/`，配置与会话放在 `dsh/home/`，对话工作目录为 `dsh/workspace/`。整个目录不进 Git 和 Docker 构建上下文。版本来自 [package.json](../../plugins/dsh-campus/package.json) 的 `engines.dsh`，安装和运行时均检查精确版本。升级前应在测试环境重新验证插件和桌面入口。
+
+1. 如无根目录 `.env`，复制 `.env.example` 为 `.env` 并限制为本人读写。设置 `DEEPSEEK_API_KEY`，保留 `DEEPSEEK_BASE_URL=https://api.deepseek.com/anthropic`。此版宿主使用 Messages API，默认模型是 `deepseek-flash`。命令行环境变量优先。
+2. 通过校园网关登录，把响应中的 access_token 单独保存到仓库外的私有文件。校园用户令牌与模型密钥用途不同。网关地址请使用本机实际测试端口。
+3. 从项目根目录执行下列命令。默认 headless 适合查询；执行写操作时请使用 Web 的确认卡。
+
+```bash
+scripts/dsh.sh install
+scripts/dsh.sh --version
+export CAMPUS_GATEWAY_URL=http://127.0.0.1:8000
+export CAMPUS_JWT_FILE="$HOME/.campus/access.jwt"
+scripts/dsh.sh smoke
+scripts/dsh.sh '请用 campus_rooms 查教室总数，只读。'
+
+DSH_PROFILE=web scripts/dsh.sh install
+DSH_PROFILE=web scripts/dsh.sh --host 127.0.0.1 --no-open
+```
+
+打开终端打印的本机链接。关闭时在终端按 Ctrl+C。不要分享带访问凭证的启动链接。切换仓库分支前先退出宿主，本地安装引用仓库中的插件目录。
+
 ### 无服务器验证
 
-在仓库根目录使用 Node.js 22 或更高版本。测试只依赖 Node 内置模块和仓库中的 [OpenAPI 快照](../../contracts/openapi)，无需安装业务依赖、启动数据库或提供真实 JWT。
+在仓库根目录使用 Node.js 22 或更高版本和 Python 3。测试使用标准库和仓库中的 [OpenAPI 快照](../../contracts/openapi)，无需安装业务依赖、启动数据库或提供真实 JWT。
 
 ```powershell
 npm --prefix plugins/dsh-campus test
@@ -154,7 +176,7 @@ $env:CAMPUS_JWT_FILE = Join-Path $HOME '.campus\access.jwt'
 npm --prefix plugins/dsh-campus run smoke
 ```
 
-准备好上述文件和网关后再运行 `smoke`。它只查询 `GET /api/v1/auth/me`，检查返回的用户 ID 和姓名，控制台不输出身份或令牌。成功后从同一个终端启动已配置模型的 DSH，确保它继承环境变量。
+准备好上述文件和网关后再运行 `smoke`。它查询当前身份和教室列表并检查缺参追问，不需要模型密钥，不提交业务数据，控制台不输出身份或令牌。成功后从同一个终端启动已配置模型的 DSH，确保它继承环境变量。
 
 ```powershell
 & $cli plugin --profile web add $plugin --offline --ignore-scripts
@@ -175,6 +197,16 @@ npm --prefix plugins/dsh-campus run smoke
 | 启动与回退 | 用临时子进程验证可访问测试网关，进程退出后隧道和命名管道均已关闭。已运行的桌面进程会阻止重复启动，缺少已核验的主机记录会阻止登录。单独在临时桌面配置中验证了卸载 |
 | 缺参追问 | 隔离 DSH 宿主加载桌面已安装的插件，注册 14 个工具。空参数调用 `campus_apply_room` 触发原生追问，用模拟回答者返回补充信息后结束，无业务提交 |
 | 真实查询 | 通过 SSH 隧道和 `student` JWT 调用表中全部 8 个 GET 工具，身份、教室、座位、预约历史、申请、分类和工单查询均成功 |
-| 提交与撤销 | 6 个写工具通过本地模拟网关和契约测试。测试机未创建或取消业务记录，误操作处理见 [E-08](../ethics-log.md) |
+| 提交与撤销 | 在本地隔离网关通过 DSH Web 和真实 Flash 模型逐次确认 6 个写工具，见下方复核记录。误操作处理见 [E-08](../ethics-log.md) |
 
-尚需在已配置模型的桌面对话中演示开头两句话。流水线集成另行安排，测试身份应独立于个人账号和运维人员的桌面环境。
+### 2026-12-24 本地复核
+
+使用项目内 DSH 0.3.0-rc.4 的 Web 配置和 `deepseek-flash`，由 Playwright 操作对话与确认卡。模糊的教室预约会先追问，拒绝确认未提交申请。查询覆盖 8 个只读工具，写入均通过本地 Docker 网关，随后独立登录校园平台并只读查询 PostgreSQL。下列编号仅用于本次演示数据。
+
+| 记录 | 确认后数据库和界面 | 再次确认撤销后 |
+|---|---|---|
+| 座位预约 #1030，H3106 A-02，12 月 31 日 09–11 点 | `booked`，已预约，可取消 | `cancelled`，本人取消，可一键复订 |
+| 整室申请 #1014，跨年研讨，16 人 | `pending`，审批中 1/2，可撤回 | `withdrawn`，已撤回，仅可查看详情 |
+| 工单 #1015，前排插座接触不良 | `submitted`，待派单，可取消 | `cancelled`，已取消，仅可查看详情 |
+
+桌面启动器的端口与环境保护使用本机临时网关测试。临时改为固定 8000、分别跳过登录前或隧道后的环境检查，对应测试均失败，恢复后通过。尚未在 Windows 桌面实机复测新版启动器。自动部署中的插件安装、配置和调用仍待接入。
