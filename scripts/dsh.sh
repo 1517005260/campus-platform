@@ -18,7 +18,7 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
 fi
 verify_version() {
   if [[ ! -x "$dir/node_modules/.bin/node" || ! -x "$cli" || "$("$cli" --version)" != "$version" ]]; then
-    echo "需要 DSH $version，请执行 scripts/dsh.sh install" >&2
+    echo "需要 DSH ${version}，请执行 scripts/dsh.sh install" >&2
     exit 1
   fi
 }
