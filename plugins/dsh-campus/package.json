@@ -1,0 +1,20 @@
+{
+  "name": "dsh-campus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "校园资源平台的座位、整教室和报修工具（EXT-01）",
+  "type": "module",
+  "main": "./index.js",
+  "files": ["index.js", "operations.js", "gateway.js", "cordis.patch.yml"],
+  "engines": {
+    "node": ">=22",
+    "dsh": "0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node smoke.js"
+  }
+}

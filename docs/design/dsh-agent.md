@@ -1,34 +1,180 @@
-# DSH 自然语言业务代理 设计（附加项 EXT-01）
+# DSH 校园资源插件（EXT-01）
 
-| 项目 | 内容 |
+负责人为 `haotian-ying`。[插件源码](../../plugins/dsh-campus)对应[阶段 3 的附加项](../process.md)，独立于主线发布。当前在 Windows 版 DeepSeek Harness `0.3.0-rc.4` 使用，接入测试网关。
+
+**已安装的电脑**上，先从系统托盘退出正在运行的 DSH，再双击桌面的 **Campus - DeepSeek Harness**。看到“校园测试网关连接成功”后保留终端窗口，在 DSH 中开始对话。使用原快捷方式仍可打开原来的 DSH，校园演示账号只由专用入口登录。
+
+### 两句话演示
+
+1. “我要预约一间教室。” 预期先问日期、起止时间、区域或教室、用途和人数。此时没有申请记录产生。可以取消追问。
+2. “请用 `campus_rooms` 查一下系统里共有多少间教室，只查询，不提交申请。” 预期调用 `GET /api/v1/seat/rooms`，按返回的 `total` 回答。联调时为 3，实际数量随测试数据变化。
+
+## 1. 能做什么
+
+用户可以用自然语言查询和办理座位预约、整教室申请及报修。DSH 负责理解对话和选择工具，插件负责核对输入、请求确认、调用网关并返回业务状态。每个工具只对应一条固定路由。下表路径都带 `/api/v1` 前缀，★ 表示每次都要本人确认。
+
+| 模块 | 工具 | 用途 | 网关接口（省略前缀） |
+|---|---|---|---|
+| common | `campus_me` | 核对当前用户的 ID 和姓名 | `GET /auth/me` |
+| M1 | `campus_rooms` | 按楼宇、类型、是否可整借等查找教室 | `GET /seat/rooms` |
+| M1 | `campus_room` | 查看具体教室和座位编号 | `GET /seat/rooms/{room_id}` |
+| M1 | `campus_search_seats` | 按日期、时段和地点查可用座位 | `GET /seat/seats/search` |
+| M1 | `campus_reserve_seat` ★ | 预约选定的座位 | `POST /seat/reservations` |
+| M1 | `campus_my_reservations` | 查询本人预约历史 | `GET /seat/reservations/mine` |
+| M1 | `campus_cancel_reservation` ★ | 用预约记录 ID 取消 | `POST /seat/reservations/{reservation_id}/cancel` |
+| M2 | `campus_apply_room` ★ | 提交整教室申请，等待审批 | `POST /room/applications` |
+| M2 | `campus_my_applications` | 查看申请状态、审批层级和截止时间 | `GET /room/applications/mine` |
+| M2 | `campus_withdraw_application` ★ | 撤回申请，或取消已获批的使用安排 | `POST /room/applications/{application_id}/withdraw` |
+| M3 | `campus_repair_categories` | 读取当前可用报修分类 | `GET /repair/settings` |
+| M3 | `campus_report_repair` ★ | 按教室或具体座位上报故障 | `POST /repair/orders` |
+| M3 | `campus_my_repairs` | 查看本人上报的工单 | `GET /repair/orders/mine` |
+| M3 | `campus_cancel_repair` ★ | 提供原因，取消尚未派单的工单 | `POST /repair/orders/{order_id}/cancel` |
+
+## 2. 一次申请如何执行
+
+```mermaid
+flowchart TD
+    A[用户提出需求] --> B[DSH 选择校园工具]
+    B --> C{参数明确且有效吗}
+    C -->|否| D[追问并结束本次调用]
+    D -->|用户补充后重新选择| B
+    C -->|是| E[读取网关地址和本次用户 JWT]
+    E --> F{是否写入}
+    F -->|是| G{DSH 确认本次操作}
+    G -->|拒绝、跳过或无法确认| H[结束，不发请求]
+    G -->|确认提交| I[网关 /api/v1/...]
+    F -->|否| I
+    I --> J[对应服务鉴权并执行业务]
+    J --> K[插件筛选结果，DSH 回复用户]
+```
+
+例如用户说“我要预约一间教室”。
+
+1. 先问哪一天、起止时间、希望的楼宇或区域、用途和人数。当前调用到此结束。用户在补充信息中说“同意”也不能授权提交。
+2. 用户补充“3 月 5 日下午两点到四点，第三教学楼，20 人读书会”。如果年份不明确，继续确认。用 `campus_rooms` 查找可整借的候选教室，请用户选择具体教室。列表只说明教室属性，能否申请以 M2 回执为准。
+3. DSH 调用 `campus_apply_room`。插件展示网关、教室 ID、起止时间、用途和人数。只有本次确认框明确批准才提交。选择取消、跳过、界面不可用或调用中止时不会发出写请求。
+4. 收到 `pending` 时告诉用户“已提交，待审批”，附上申请 ID。之后用 `campus_my_applications` 查进度。撤回也需要单独确认。
+
+### 参数与失败处理
+
+- **地点与时间**。同名教室或多条匹配记录需要请用户选择。M1 查座位要求明确楼宇或教室，预约使用 `seat.id`，座位编号 `code` 仅供辨认。按北京时间处理整点，`9–11` 表示从 9 点到 11 点前。M2 使用带时区的日期时间，例如 `2032-03-05T14:30:00+08:00`。
+- **报修**。先查系统分类，说明具体故障。教室整体问题可省略 `seat_id`。本版不上传照片。取消需提供 2–200 字原因。
+- **追问**。缺参或时段无效时通过 `userQuestions.ask` 追问。`clarified` 只代表已收到补充信息。没有交互界面时返回 `needs_input` 供模型转述。模型负责判断自然语言是否有歧义，插件无法从一个格式正确的数字推断用户是否真的选中了这条记录。
+- **业务拒绝**。保留 HTTP 状态和业务错误码。401 时在本地更新登录凭证，403 时核对权限或申请条件，409 时重新查询资源或记录。插件不绕过权限、不重做服务端审批和冲突判断。
+- **提交结果未知**。请求发出后若超时、网关异常或回执无效，返回 `unknown`。先查本人的预约、申请或工单，核实后再决定是否重提。插件不会自动重试，也不提供跨调用去重。
+
+## 3. Windows 桌面版部署
+
+在测试网关和演示账号可用后，由有部署权限的运维人员在本人电脑上执行。插件运行在 DSH 里，服务器不需要常驻 DSH 进程，也不需要额外开放端口。当前为手动步骤，未接入 GitHub Actions。
+
+### 首次安装与更新
+
+1. 已安装 Node.js 22 或以上版本、npm、Windows OpenSSH 和 DSH `0.3.0-rc.4`。先打开过一次桌面版以初始化 `desktop` 配置，再从托盘退出。对话演示沿用原有模型配置。
+2. 按 [ADR-011](../adr/011-部署与运维基线.md) 独立核对测试机指纹。准备对应的 ED25519 主机公钥记录和可免交互登录 `deploy` 的专用密钥。该用户需要能读取测试机 `/opt/campus/test/.env` 中的 `DEMO_PASSWORD`，并允许转发到 `127.0.0.1:8000`。不要把部署私钥分发给普通用户。
+3. 在仓库根目录打开 PowerShell，替换下方示例路径和地址。主机公钥文件默认使用私钥路径加 `.known_hosts`，也可用 `-KnownHostsFile` 指定。
+
+```powershell
+$harness = 'D:\software\deepseekHarness'
+$server = 'test.example.edu'
+$key = Join-Path $HOME '.ssh\campus-test'
+.\plugins\dsh-campus\desktop\install.ps1 -HarnessDir $harness -Server $server -IdentityFile $key
+```
+
+[安装脚本](../../plugins/dsh-campus/desktop/install.ps1)检查桌面版版本和主机记录，将本地插件打包到 `$HOME\.campus\dsh-campus\packages`。变更插件清单前会在同级 `before-时间戳` 目录备份清单、锁文件和工作区配置。随后用 DSH 自带 CLI 安装，核对原组件和新文件，自检通过后创建专用快捷方式。原插件使用远程包地址时，包管理器可能检查该地址，本次使用本地缓存完成安装。
+
+更新源码后重复执行同一命令。包内容未变时跳过重新安装，仍更新启动配置并执行自检。已安装的插件不依赖当前仓库分支。
+
+### 连接与退出
+
+[启动器](../../plugins/dsh-campus/desktop/launch.mjs)用固定主机记录校验 SSH，在本机回环地址随机分配端口。测试机通过本机网关 `POST /api/v1/auth/login` 登录 `student`，只把用户 JWT 经 SSH 返回启动器。密码留在测试机，`launch.json` 仅保存地址和路径。
+
+启动器将隧道地址和随机命名管道路径传给 DSH。每次工具调用从管道读取 JWT，启动器不写明文令牌文件。**同一进程中的会话和插件共享演示身份**，只在本人控制的电脑上加载可信插件。关闭聊天窗口可能仍驻留托盘，完全退出 DSH 后启动器才关闭管道和隧道。已签发的令牌到期时间由服务端决定，默认 480 分钟。
+
+### 自检、故障和卸载
+
+无需启动模型，以下命令会检查当前身份、缺参拦截和教室查询。它只创建临时登录会话，不办理预约、申请或报修。
+
+```powershell
+node "$HOME\.campus\dsh-campus\launch.mjs" --check
+```
+
+| 现象 | 处理方法 |
 |---|---|
-| 形式 | DeepSeek Harness（DSH）插件，与课程个人 Lab 分析的技术对象相同 |
-| 负责人 | `haotian-ying`（DSH 附加项与运维） |
-| 计划 | 第 10–11 周（`docs/process.md` 阶段 3）；不影响主线，时间不足时放弃 |
-| 需求 | EXT-01 |
+| 提示 DSH 已运行，或普通入口报告凭证配置缺失 | 从托盘完全退出，再用专用入口启动 |
+| SSH 拒绝或指纹不匹配 | 核对测试机、已验证的主机记录、密钥和转发权限。不要关闭指纹校验 |
+| 隧道断开或返回 401 | 退出 DSH 并重新启动专用入口，重新取得凭证。中断时有写操作的，先查本人记录 |
+| 插件未出现 | 核对 DSH 版本与 `desktop` 配置，退出后重新运行安装脚本。检查 `before-时间戳` 中的备份，保留其他插件 |
 
-## 1. 边界
+卸载时先退出桌面版，在 PowerShell 设置前文的 `$harness` 后执行以下命令，再移除桌面的校园快捷方式。不要删除整个 DSH 配置目录。需要保留回退能力时保留本地安装包和备份。
 
-- 代理只通过网关的公开接口（`/api/v1/...`）调用业务能力，以当前用户的 JWT 作为凭证；不访问任何服务的数据库或 `/internal` 接口，不在代理中重新实现业务规则。
-- 接口的含义来自 OpenAPI 契约（`contracts/openapi/*.json`）中的 `summary`、参数描述与错误码；各模块保证这些描述足够让代理理解。
+```powershell
+& (Join-Path $harness 'resources\runtime\cli\bin\dsh.cmd') plugin --profile desktop remove dsh-campus
+```
 
-## 2. 覆盖的操作
+## 4. 本地开发与其他单用户配置
 
-| 模块 | 操作 | 接口 |
-|---|---|---|
-| M1 | 查询可用座位、发起预约、查询历史、取消预约 | `GET /api/v1/seat/seats/search`、`POST /api/v1/seat/reservations`、`GET /api/v1/seat/reservations/mine`、`POST .../cancel` |
-| M2 | 提交整教室申请、查询申请状态、撤回申请 | `POST /api/v1/room/applications`、`GET .../mine`、`POST .../withdraw` |
-| M3 | 上报故障、查询工单状态、取消工单 | `POST /api/v1/repair/orders`、`GET .../mine`、`POST .../cancel` |
+### 无服务器验证
 
-## 3. 不确定性处理
+在仓库根目录使用 Node.js 22 或更高版本。测试只依赖 Node 内置模块和仓库中的 [OpenAPI 快照](../../contracts/openapi)，无需安装业务依赖、启动数据库或提供真实 JWT。
 
-意图或必填参数不明确时追问，不擅自执行。例如"我要预约一间教室"：追问日期、时段、楼宇或区域，确认后再提交。写操作在执行前向用户复述将要执行的操作并请求确认。
+```powershell
+npm --prefix plugins/dsh-campus test
+```
 
-## 4. 部署
+[契约测试](../../plugins/dsh-campus/test/contracts.test.js)用本机随机端口接收 14 个工具的请求，核对方法、路径、参数、请求体和 Bearer 凭证。[行为测试](../../plugins/dsh-campus/test/behavior.test.js)覆盖追问、拒绝、确认后参数一致性、调用中止、凭证更新和异常回执。
 
-插件的安装、配置（网关地址）与冒烟测试作为部署流水线中的一个步骤（`deploy-test.yml` 集成测试之后），具体机制以 DSH 的插件规范为准，实现时补充到本节。
+### 将插件装入隔离配置
 
-## 5. 待讨论
+按本机验证过的 `0.3.0-rc.4` 锁定宿主版本。使用 [DSH 官方组合包安装方式](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/user/develop/basic/publish.zh.md)。以下命令使用 PowerShell，`dsh` 需在 PATH 中。也可以把 `$cli` 改成安装目录下 `resources\runtime\cli\bin\dsh.cmd` 的绝对路径。
 
-- 插件如何安全地持有和刷新用户的 JWT。
-- 代理误解意图造成错误操作时的责任与撤销方式（记入 `docs/ethics-log.md`）。
+```powershell
+$cli = 'dsh'
+$plugin = (Resolve-Path .\plugins\dsh-campus).Path
+& $cli --version
+& $cli plugin --profile campus-smoke add $plugin --offline --ignore-scripts
+& $cli --profile campus-smoke --dump-config | Select-String 'dsh-campus'
+```
+
+`campus-smoke` 是验证用的独立配置。看到 `dsh-campus` 说明组合包进入配置，实际注册还需启动宿主。需要对话时可将同一插件装入自己的单用户交互配置，例如下方的 `web`。安装目录方式依赖本地源码路径。卸载使用 `& $cli plugin --profile web remove dsh-campus`，将 `web` 替换为实际配置名。
+
+### 网关与用户凭证
+
+| 环境变量 | 含义 |
+|---|---|
+| `CAMPUS_GATEWAY_URL` | 网关根地址，不能附加 `/api/v1`、查询参数或账号信息。远程使用 HTTPS，HTTP 仅允许本机回环地址 |
+| `CAMPUS_JWT_FILE` | 当前用户 JWT 文件或 Windows 命名管道的绝对路径。内容仅为登录响应的 `access_token`，不含 `Bearer ` 前缀 |
+
+凭证文件放在仓库外，限制为仅本人可读。不要将 JWT 发给模型、写进脚本或提交到版本库。插件不收集密码，不读取浏览器登录态，也不用服务端签名密钥。每次调用重新读取文件，确认和提交共用同一份凭证。过期后需重新登录并更新文件。
+
+**每个 DSH 进程只配置一个用户**。同一个宿主下的所有会话共用该账号，切换账号前先结束原有会话。只在本人控制的可信环境使用，避免其他用户、工具或不可信插件接触凭证文件。对话中仍会出现所选记录、业务描述等信息。多人共享前需先实现按会话隔离凭证。测试机若只有公网 HTTP，先通过 SSH 隧道把网关转发到本机回环端口，再配置本地地址。
+
+```powershell
+$env:CAMPUS_GATEWAY_URL = 'http://127.0.0.1:8000'
+$env:CAMPUS_JWT_FILE = Join-Path $HOME '.campus\access.jwt'
+npm --prefix plugins/dsh-campus run smoke
+```
+
+准备好上述文件和网关后再运行 `smoke`。它只查询 `GET /api/v1/auth/me`，检查返回的用户 ID 和姓名，控制台不输出身份或令牌。成功后从同一个终端启动已配置模型的 DSH，确保它继承环境变量。
+
+```powershell
+& $cli plugin --profile web add $plugin --offline --ignore-scripts
+& $cli --profile web
+```
+
+## 5. 代码位置与联调记录
+
+- [index.js](../../plugins/dsh-campus/index.js) 的 `apply` 注册工具，`check` 和 `clarify` 处理输入，`approved` 核对原生确认结果。工具参数不接受 URL、JWT 或 `confirmed`。
+- [operations.js](../../plugins/dsh-campus/operations.js) 中的 `operations` 维护工具、字段、参数说明和响应字段。新增操作时同步补正反例测试。
+- [gateway.js](../../plugins/dsh-campus/gateway.js) 的 `connection` 读取本地配置，`request` 只访问网关公开路由，禁止跟随重定向，单次请求超时 10 秒。没有 `/internal`、数据库或服务直连入口。
+
+目前 10 个主业务操作都有 `summary`。按 OpenAPI 的路径参数、查询参数和请求体必填字段逐项统计，19 处必填输入中只有 3 处显式提供 `description`。建议 M1 补充日期、座位与预约 ID 的区别，M2 补充教室 ID 来源、时间格式和撤回语义，M3 补充动态分类来源与取消原因。插件先在工具参数中说明这些规则。
+
+| 验收项 | 验证方法与结果 |
+|---|---|
+| 现有桌面配置 | 桌面加载器识别原有组件和 `dsh-campus`，没有跳过组件。重复安装后插件清单、锁文件和原有配置校验值保持一致 |
+| 启动与回退 | 用临时子进程验证可访问测试网关，进程退出后隧道和命名管道均已关闭。已运行的桌面进程会阻止重复启动，缺少已核验的主机记录会阻止登录。单独在临时桌面配置中验证了卸载 |
+| 缺参追问 | 隔离 DSH 宿主加载桌面已安装的插件，注册 14 个工具。空参数调用 `campus_apply_room` 触发原生追问，用模拟回答者返回补充信息后结束，无业务提交 |
+| 真实查询 | 通过 SSH 隧道和 `student` JWT 调用表中全部 8 个 GET 工具，身份、教室、座位、预约历史、申请、分类和工单查询均成功 |
+| 提交与撤销 | 6 个写工具通过本地模拟网关和契约测试。测试机未创建或取消业务记录，误操作处理见 [E-08](../ethics-log.md) |
+
+尚需在已配置模型的桌面对话中演示开头两句话。流水线集成另行安排，测试身份应独立于个人账号和运维人员的桌面环境。
