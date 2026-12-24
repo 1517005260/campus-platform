@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
 
 import HourRangePicker, { type HourRange } from "@/core/components/HourRangePicker.vue";
+import PaginatedTable from "@/core/components/PaginatedTable.vue";
 import { addDays, bizNow } from "@/core/format";
 import { showError } from "@/core/http";
-import { DEFAULT_OPEN_HOURS, roomLabel, useRooms } from "@/core/rooms";
-import { numberQuery, queryField, stringQuery, useUrlQuery } from "@/core/urlQuery";
+import { usePagedList } from "@/core/pagedList";
+import { bookableHours, DEFAULT_OPEN_HOURS, fetchAllRooms, roomLabel, type Room } from "@/core/rooms";
+import { numberQuery, queryField, stringQuery } from "@/core/urlQuery";
 
 import { outletLabel, seatApi, type SeatSearchItem } from "../api";
 
@@ -28,104 +29,119 @@ function nextBookableSlot(maxHours: number, at: Date = new Date()): HourRange {
   return { date, start_hour: start, end_hour: Math.min(start + hours, CLOSE_HOUR) };
 }
 
-// 单次预约上限来自系统参数，加载完成前按 1 小时处理
-const route = useRoute();
-const hasUrlRange = Boolean(route.query.date && route.query.start_hour && route.query.end_hour);
-const maxHours = ref(1);
-const range = ref<HourRange>(nextBookableSlot(maxHours.value));
+// 时段的初值留空，避免 URL 省略恰好等于当前默认值的字段，导致稍后刷新时段漂移。
+const maxHours = ref<number>();
+const range = ref<HourRange>({ date: "", start_hour: -1, end_hour: -1 });
 const outlet = ref<"fixed" | "rail" | undefined>();
 const building = ref<string>();
 const roomId = ref<number>();
-const { rooms, load: loadRooms } = useRooms({ is_study_room: true });
+const rooms = ref<Room[]>([]);
 const buildings = computed(() => [...new Set(rooms.value.map((r) => r.building))]);
 const roomOptions = computed(() => rooms.value.filter((r) => !building.value || r.building === building.value));
-useUrlQuery({
-  date: queryField(
-    () => range.value.date,
-    (value) => (range.value.date = value),
-    (raw) => raw,
-    (value) => value || undefined,
-  ),
-  start_hour: queryField(
-    () => range.value.start_hour,
-    (value) => (range.value.start_hour = value),
-    (raw) => {
-      const value = Number(raw);
-      return Number.isFinite(value) ? value : range.value.start_hour;
-    },
-    (value) => (Number.isFinite(value) ? String(value) : undefined),
-  ),
-  end_hour: queryField(
-    () => range.value.end_hour,
-    (value) => (range.value.end_hour = value),
-    (raw) => {
-      const value = Number(raw);
-      return Number.isFinite(value) ? value : range.value.end_hour;
-    },
-    (value) => (Number.isFinite(value) ? String(value) : undefined),
-  ),
-  building: stringQuery(building),
-  room_id: numberQuery(roomId),
-  outlet: stringQuery(outlet),
-});
-watch(building, () => {
-  if (roomId.value !== undefined && !roomOptions.value.some((r) => r.id === roomId.value)) {
-    roomId.value = undefined;
-  }
-});
-const items = ref<SeatSearchItem[]>([]);
-const total = ref(0);
-const loading = ref(false);
+const selectedRoom = computed(() => roomOptions.value.find((r) => r.id === roomId.value));
+const openHours = computed(() => selectedRoom.value?.open_hours);
+const ready = ref(false);
+const failed = ref(false);
+const canSearch = computed(
+  () =>
+    ready.value &&
+    range.value.date >= bizNow().date &&
+    (roomId.value == null || !!openHours.value?.length) &&
+    !!bookableHours(openHours.value, range.value.date),
+);
 
-async function search() {
-  loading.value = true;
-  try {
-    const { data } = await seatApi.GET("/api/v1/seat/seats/search", {
-      params: {
-        query: {
-          ...range.value,
-          building: building.value || undefined,
-          room_id: roomId.value,
-          outlet: outlet.value,
-          page: 1,
-          size: 50,
-        },
-      },
-    });
-    items.value = data!.items;
-    total.value = data!.total;
-  } catch (e) {
-    showError(e);
-  } finally {
-    loading.value = false;
-  }
+function hourQuery(key: "start_hour" | "end_hour") {
+  return queryField(
+    () => range.value[key],
+    (value) => (range.value[key] = value < 0 ? nextBookableSlot(maxHours.value ?? DEFAULT_HOURS)[key] : value),
+    (raw) => (Number.isInteger(Number(raw)) ? Number(raw) : -1),
+    String,
+  );
 }
 
-// 进入页面先读取预约参数，再按默认时段搜索，不必先点“搜索”
-onMounted(async () => {
-  void loadRooms();
-  try {
-    const { data } = await seatApi.GET("/api/v1/seat/settings");
-    maxHours.value = data!.max_hours;
-  } catch (e) {
-    showError(e);
-    return;
-  }
-  if (!hasUrlRange) range.value = nextBookableSlot(maxHours.value);
-  await search();
+const filters = computed(() => ({
+  ...range.value,
+  building: building.value || undefined,
+  room_id: roomId.value,
+  outlet: outlet.value,
+}));
+const searched = shallowRef<typeof filters.value>();
+const { items, total, page, size, loading, load, reload } = usePagedList<SeatSearchItem>(
+  async (pagination) => {
+    if (!canSearch.value) return { items: [], total: 0 };
+    searched.value = filters.value;
+    const { data } = await seatApi.GET("/api/v1/seat/seats/search", {
+      params: { query: { ...searched.value, ...pagination } },
+    });
+    return data!;
+  },
+  {
+    query: {
+      date: queryField(
+        () => range.value.date,
+        (value) => (range.value.date = value || nextBookableSlot(DEFAULT_HOURS).date),
+        (raw) => raw,
+        String,
+      ),
+      start_hour: hourQuery("start_hour"),
+      end_hour: hourQuery("end_hour"),
+      building: stringQuery(building),
+      room_id: numberQuery(roomId),
+      outlet: stringQuery(outlet),
+    },
+  },
+);
+
+watch(building, () => {
+  if (ready.value && !selectedRoom.value) roomId.value = undefined;
 });
+// 等选择器按开放时间和预约上限校正结束整点，再按最终筛选查询。
+watch(
+  filters,
+  () => {
+    if (ready.value) reload();
+  },
+  { flush: "post" },
+);
+
+async function initialize() {
+  failed.value = false;
+  try {
+    const [list, { data }] = await Promise.all([
+      fetchAllRooms({ is_study_room: true }),
+      seatApi.GET("/api/v1/seat/settings"),
+    ]);
+    rooms.value = list;
+    const defaults = nextBookableSlot(data!.max_hours);
+    if (!range.value.date) range.value.date = defaults.date;
+    if (range.value.start_hour < 0) range.value.start_hour = defaults.start_hour;
+    if (range.value.end_hour < 0)
+      range.value.end_hour = range.value.start_hour + Math.min(DEFAULT_HOURS, data!.max_hours);
+    maxHours.value = data!.max_hours;
+    await nextTick();
+    ready.value = true;
+    await load();
+  } catch (e) {
+    failed.value = true;
+    showError(e);
+  }
+}
+onMounted(initialize);
 
 /** 正在预约的座位，期间禁用所有预约按钮，防止重复提交 */
 const reservingSeatId = ref<number | null>(null);
 
 async function reserve(item: SeatSearchItem) {
+  if (!canSearch.value || loading.value || reservingSeatId.value !== null || !items.value.includes(item)) return;
+  if (searched.value !== filters.value) return;
+  const { date, start_hour, end_hour } = searched.value;
   reservingSeatId.value = item.seat.id;
   try {
     const { data } = await seatApi.POST("/api/v1/seat/reservations", {
-      body: { seat_id: item.seat.id, ...range.value },
+      body: { seat_id: item.seat.id, date, start_hour, end_hour },
     });
     ElMessage.success(`已预约 ${item.room.name} ${item.seat.code}，预约号 ${data!.id}`);
-    await search();
+    await load();
   } catch (e) {
     showError(e);
   } finally {
@@ -135,9 +151,10 @@ async function reserve(item: SeatSearchItem) {
 </script>
 
 <template>
-  <el-form inline @submit.prevent="search">
+  <el-button v-if="failed" @click="initialize">重新加载教室与预约参数</el-button>
+  <el-form v-if="maxHours" inline @submit.prevent="reload">
     <el-form-item label="时段">
-      <HourRangePicker v-model="range" :max-hours="maxHours" :min-date="bizNow().date" />
+      <HourRangePicker v-model="range" :open-hours="openHours" :max-hours="maxHours" :min-date="bizNow().date" />
     </el-form-item>
     <el-form-item label="楼宇">
       <el-select v-model="building" clearable filterable placeholder="不限" style="width: 160px">
@@ -155,10 +172,19 @@ async function reserve(item: SeatSearchItem) {
         <el-option label="移动导轨插座" value="rail" />
       </el-select>
     </el-form-item>
-    <el-button type="primary" native-type="submit" :loading="loading">搜索</el-button>
+    <el-button type="primary" native-type="submit" :loading="loading" :disabled="!canSearch">搜索</el-button>
   </el-form>
 
-  <el-table :data="items" v-loading="loading">
+  <el-text v-if="ready && roomId != null && !openHours?.length" type="warning">所选教室不可用或未设置开放时间</el-text>
+  <PaginatedTable
+    v-if="ready && (total || !loading)"
+    v-model:page="page"
+    v-model:size="size"
+    :data="loading || searched !== filters ? [] : items"
+    :loading="loading"
+    :total="total"
+    :empty-text="canSearch ? '暂无可预约座位，请尝试其他时段或检查我的预约是否冲突' : '请选择可预约时段'"
+  >
     <el-table-column label="楼宇" prop="room.building" />
     <el-table-column label="自习室" prop="room.name" />
     <el-table-column label="座位" prop="seat.code" />
@@ -180,6 +206,5 @@ async function reserve(item: SeatSearchItem) {
         </el-button>
       </template>
     </el-table-column>
-  </el-table>
-  <p v-if="total">共 {{ total }} 个可预约座位</p>
+  </PaginatedTable>
 </template>
