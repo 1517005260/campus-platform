@@ -242,6 +242,8 @@ make fe                    # 前端开发服务器 http://localhost:3000
 - 接口文档：`http://localhost:8001/docs`（M1），8002–8004 同理
 - 演示账号（密码 `campus123`）：`student`（计算与智能创新学院）、`student2`（数学科学学院）、`teacher`、`room_admin`、`ops_admin`、`dept_approver`、`school_approver`、`dispatcher`、`worker`、`screen`；自定义角色 `auditor`（审计员）、`user_manager`（账号管理员）；另有各院系的学生（学号形式的用户名）、教师、审批人和维修工共约 40 个账号，完整列表见 `services/common/app/seed.py`；系统管理员 `admin`（密码 `campus123`，所有环境都有）
 - 收到的邮件（Mailpit）：`http://localhost:8025`；RabbitMQ 管理界面：`http://localhost:15672`（campus / campus）
+- 开启 `SEED_DEMO=true` 时，空库初始化后有 18 间教室、564 个座位，覆盖全校开放和 8 个院系。新增教室工作日 8–22 时、周末 9–20 时开放。用 `student` 和 `student2` 可以对比院系可见范围，各有 14 条历史预约。
+- `student` 另有 12 条已撤回、驳回或超时的整室申请，以及 9 条有评分的已关闭工单和 3 条可供 `dispatcher` 派单的工单。样例使用固定编号，日期按首次导入时间生成，不占未来时段、不下架教室。各服务只写自己的库，演示账号和教室编号与默认种子对应。已有记录不会被覆盖，关闭演示开关不会删除已导入数据。存放真实业务数据前应关闭演示开关。
 - 默认 `STUB_CLIENTS=true`：服务间调用返回桩数据，不需要启动被调用方。联调时设为 `false`
 
 运行测试：`make test svc=m1-seat`（需要 `make deps` 已启动 Postgres）。测试连接独立的测试库 `campus_test`，并使用该服务自己的数据库角色。测试库在开发 Postgres 首次初始化时自动创建；`make test-db` 可随时（重复）执行以确保它存在。**注意：测试的 `db` fixture 会 `TRUNCATE` 本服务 schema 下的表，所以测试只允许连接名称以 `_test` 结尾的库（公共库的 pytest 插件会拒绝其他库），不要把 `DATABASE_URL` 指向开发库 `campus`。**
