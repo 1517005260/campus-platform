@@ -120,7 +120,8 @@ if ! $reuse; then
   docker compose -p $PROJECT pull --quiet
 fi
 # 迁移在 api 启动时执行，先备份（首次部署时数据库尚未运行，跳过）
-./backup.sh pre-deploy-$VERSION
+# docker compose exec -T 会读取标准输入，不能让它消耗 SSH 传来的后续脚本。
+./backup.sh pre-deploy-$VERSION < /dev/null
 if $reuse; then
   sed -i 's/^VERSION=.*/VERSION=$VERSION/' .env
 fi
