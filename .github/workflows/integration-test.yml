@@ -20,11 +20,31 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with: { version: "0.11.32" }
+      - uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
+        if: vars.TEST_REUSE_ENV == 'true'
+        with: { ssh-private-key: "${{ secrets.DEPLOY_SSH_KEY }}" }
+      - name: 写入已核对的服务器指纹（不在部署时临时信任）
+        if: vars.TEST_REUSE_ENV == 'true'
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" >> ~/.ssh/known_hosts
+        env:
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - name: 通过 SSH 连接测试网关
+        if: vars.TEST_REUSE_ENV == 'true'
+        run: scripts/test_tunnel.sh
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          TEST_SSH_EXPIRES_AT: ${{ vars.TEST_SSH_EXPIRES_AT }}
       - name: 跨模块集成测试
         run: |
           port="$(grep '^GATEWAY_PORT=' "deploy/env/${ENV_FILE}" | cut -d= -f2)"
-          scripts/integration_test.sh "http://${DEPLOY_HOST}:${port}"
+          gateway="http://${DEPLOY_HOST}:${port}"
+          if [[ "$TEST_REUSE_ENV" == true ]]; then gateway=http://127.0.0.1:18080; fi
+          scripts/integration_test.sh "$gateway"
         env:
+          TEST_REUSE_ENV: ${{ vars.TEST_REUSE_ENV }}
           ENV_FILE: ${{ vars.TEST_ENV_FILE || 'test.env' }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}

@@ -22,6 +22,12 @@ EXPECTED_SHA="$(git rev-parse "$VERSION^{commit}" 2> /dev/null || git rev-parse 
 
 port="$(grep '^GATEWAY_PORT=' "$ENV_FILE" | cut -d= -f2)"
 gateway_url="http://$DEPLOY_HOST:$port"
+reuse=false
+if [[ "$ENV_NAME" == test && "${TEST_REUSE_ENV:-}" == true ]]; then
+  reuse=true
+  [[ "$VERSION" =~ ^[0-9a-f]{12,40}$ ]] || exit 1
+  gateway_url=http://127.0.0.1:18080
+fi
 
 umask 077 # 部署目录（含 .env 密钥）只对部署用户可读
 generated=() # 需在服务器上生成随机值的密钥
@@ -37,7 +43,8 @@ env_file_value() {
   printf '%s' "${line%[\"\']}"
 }
 stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+auth="$(mktemp -d)"
+trap 'rm -rf "$stage" "$auth"' EXIT
 
 # .env 中的值用单引号包裹：compose 对单引号内的内容不做变量替换、不识别注释，密钥按原样传入。
 # 单引号本身无法在其中表示，含单引号的值直接拒绝（生成的密钥是十六进制，不含单引号）
@@ -57,25 +64,40 @@ cp deploy/postgres/init.sh "$stage/postgres/"
 cp deploy/backup.sh "$stage/"
 chmod 644 "$stage/docker-compose.yml" "$stage/gateway/"* # 容器内的非 root 进程需要读取挂载的配置
 chmod 755 "$stage/postgres/init.sh" "$stage/backup.sh"
-{
-  cat "$ENV_FILE"
-  emit() { local v; v="$(quote "$2")"; echo "$1=$v"; } # 赋值使 quote 的失败在 set -e 下生效
-  emit REGISTRY "$REGISTRY"
-  emit VERSION "$VERSION"
-  while IFS= read -r line; do
-    key="${line%%=*}"
-    [[ -z "$key" || "$key" == \#* ]] && continue
-    [[ "$key" == DEEPSEEK_* ]] && continue # 仅供本地 DSH 使用
-    value="${!key:-}"
-    [[ -n "$value" ]] || value="$(env_file_value "$key")" || value=""
-    [[ -n "$value" ]] || value="${line#*=}"
-    if [[ -n "$value" ]]; then
-      emit "$key" "$value"
-    elif [[ "$random_if_empty" == *" $key "* ]]; then
-      generated+=("$key") # 在服务器上生成，见下方远程步骤
-    fi
-  done < .env.example
-} > "$stage/.env"
+if $reuse; then
+  # 现场账号与数据库配置只留在服务器。由临时 runner 拉取镜像，避免向测试机发送仓库令牌。
+  ssh "$TARGET" "cd $REMOTE_DIR && grep -qx DEPLOY_ENV=test .env && grep -qx GATEWAY_PORT=$port .env && grep -Fxq 'REGISTRY=$REGISTRY' .env && grep -q '^VERSION=' .env"
+  export DOCKER_CONFIG="$auth"
+  echo "$REGISTRY_TOKEN" | docker login "${REGISTRY%%/*}" -u "$REGISTRY_USER" --password-stdin
+  images=()
+  for svc in common m1-seat m2-room m3-repair frontend; do
+    images+=("$REGISTRY/campus-$svc:$VERSION")
+    docker pull --quiet "$REGISTRY/campus-$svc:$VERSION"
+  done
+  docker save "${images[@]}" | gzip -1 | ssh "$TARGET" 'docker load'
+  unset DOCKER_CONFIG
+  REGISTRY_TOKEN=""
+else
+  {
+    cat "$ENV_FILE"
+    emit() { local v; v="$(quote "$2")"; echo "$1=$v"; } # 赋值使 quote 的失败在 set -e 下生效
+    emit REGISTRY "$REGISTRY"
+    emit VERSION "$VERSION"
+    while IFS= read -r line; do
+      key="${line%%=*}"
+      [[ -z "$key" || "$key" == \#* ]] && continue
+      [[ "$key" == DEEPSEEK_* ]] && continue # 仅供本地 DSH 使用
+      value="${!key:-}"
+      [[ -n "$value" ]] || value="$(env_file_value "$key")" || value=""
+      [[ -n "$value" ]] || value="${line#*=}"
+      if [[ -n "$value" ]]; then
+        emit "$key" "$value"
+      elif [[ "$random_if_empty" == *" $key "* ]]; then
+        generated+=("$key") # 在服务器上生成，见下方远程步骤
+      fi
+    done < .env.example
+  } > "$stage/.env"
+fi
 
 # 2. 上传，备份数据库，启动。--wait 等所有服务健康后才返回，失败则整个部署失败
 ssh "$TARGET" "mkdir -p $REMOTE_DIR && chmod 700 $REMOTE_DIR"
@@ -92,12 +114,21 @@ for key in ${generated[*]:-}; do
   grep "^\$key=" .secrets.generated >> .env
 done
 chmod 600 .env
-trap 'docker logout "${REGISTRY%%/*}" > /dev/null 2>&1 || true' EXIT # 无论成败都不在服务器上留下仓库令牌
-echo "$REGISTRY_TOKEN" | docker login "${REGISTRY%%/*}" -u "$REGISTRY_USER" --password-stdin > /dev/null
-docker compose -p $PROJECT pull --quiet
+if ! $reuse; then
+  trap 'docker logout "${REGISTRY%%/*}" > /dev/null 2>&1 || true' EXIT # 无论成败都不在服务器上留下仓库令牌
+  echo "$REGISTRY_TOKEN" | docker login "${REGISTRY%%/*}" -u "$REGISTRY_USER" --password-stdin > /dev/null
+  docker compose -p $PROJECT pull --quiet
+fi
 # 迁移在 api 启动时执行，先备份（首次部署时数据库尚未运行，跳过）
 ./backup.sh pre-deploy-$VERSION
+if $reuse; then
+  sed -i 's/^VERSION=.*/VERSION=$VERSION/' .env
+fi
 docker compose -p $PROJECT up -d --remove-orphans --wait --wait-timeout 300
+if $reuse; then
+  # 现场网关入口脚本在启动时生成路由，业务镜像更新后必须重新读取挂载文件。
+  docker compose -p $PROJECT up -d --no-deps --force-recreate --wait gateway
+fi
 echo "\$(date -Iseconds) $VERSION" >> deployments.log
 REMOTE
 

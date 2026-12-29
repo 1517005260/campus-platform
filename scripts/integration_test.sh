@@ -7,7 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export BASE_URL="$1"
 export EXPECTED_VERSION="${2:-}"
-if [[ -z "${DEMO_PASSWORD:-}" ]]; then
+DEMO_PASSWORD="${TEST_DEMO_PASSWORD:-${DEMO_PASSWORD:-}}"
+if [[ -z "$DEMO_PASSWORD" ]]; then
   DEMO_PASSWORD="$( (grep -hE '^DEMO_PASSWORD=.+' .env 2> /dev/null || true; grep -hE '^DEMO_PASSWORD=' .env.example) \
     | head -n 1 | cut -d= -f2- | tr -d "\"'")"
 fi
