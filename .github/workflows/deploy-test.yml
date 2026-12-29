@@ -61,12 +61,20 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" >> ~/.ssh/known_hosts
         env:
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - name: 通过 SSH 连接测试网关
+        if: vars.TEST_REUSE_ENV == 'true'
+        run: scripts/test_tunnel.sh
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          TEST_SSH_EXPIRES_AT: ${{ vars.TEST_SSH_EXPIRES_AT }}
       - id: deploy
         name: 部署
         run: |
           export REGISTRY="${REGISTRY,,}"
           scripts/deploy.sh test "$(git rev-parse --short=12 HEAD)"
         env:
+          TEST_REUSE_ENV: ${{ vars.TEST_REUSE_ENV }}
           ENV_FILE: deploy/env/${{ vars.TEST_ENV_FILE || 'test.env' }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
@@ -88,7 +96,8 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with: { version: "${{ env.UV_VERSION }}" }
       - name: 跨模块集成测试
-        run: scripts/integration_test.sh "${{ steps.deploy.outputs.gateway_url }}" "$(git rev-parse --short=12 HEAD)"
+        run: |
+          scripts/integration_test.sh "${{ steps.deploy.outputs.gateway_url }}" "$(git rev-parse --short=12 HEAD)"
         env:
           DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
 
